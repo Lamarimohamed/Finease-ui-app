@@ -2,10 +2,11 @@
 
 A functional multi-currency fintech mobile application built in Flutter from the **FinEase** Figma design system (via Figma MCP).
 
-## Download Android APK
+## Download Android APK (Latest: v1.1.0)
 
-- **Modern Android phones (64-bit, recommended — 19.7 MB):** [Download FinEase-v1.0.0-arm64.apk](https://github.com/Lamarimohamed/Finease-ui-app/raw/main/releases/FinEase-v1.0.0-arm64.apk)
-- **Older Android phones (32-bit — 17.5 MB):** [Download FinEase-v1.0.0-armeabi-v7a.apk](https://github.com/Lamarimohamed/Finease-ui-app/raw/main/releases/FinEase-v1.0.0-armeabi-v7a.apk)
+- **Modern Android phones (64-bit, recommended):** [Download FinEase-v1.1.0-arm64.apk](https://github.com/Lamarimohamed/Finease-ui-app/raw/main/releases/FinEase-v1.1.0-arm64.apk)
+- **Older Android phones (32-bit):** [Download FinEase-v1.1.0-armeabi-v7a.apk](https://github.com/Lamarimohamed/Finease-ui-app/raw/main/releases/FinEase-v1.1.0-armeabi-v7a.apk)
+- **All Releases:** [GitHub Releases](https://github.com/Lamarimohamed/Finease-ui-app/releases)
 
 ## Implemented Flows
 
