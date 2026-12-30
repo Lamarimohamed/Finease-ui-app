@@ -1,0 +1,11 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="73.9339" height="44" viewBox="0 0 73.9339 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Card Body">
+<path id="Vector" d="M73.9339 3.63449V40.3655C73.9339 42.3722 72.3061 44 70.297 44H3.63688C1.62778 44 0 42.3722 0 40.3655V3.63449C0 1.62539 1.62778 0 3.63688 0H70.297C72.3061 0 73.9339 1.62539 73.9339 3.63449Z" fill="url(#paint0_linear_0_690)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_690" x1="0" y1="0" x2="38.6738" y2="64.9842" gradientUnits="userSpaceOnUse">
+<stop stop-color="#1E4243"/>
+<stop offset="1" stop-color="#2E8B8B"/>
+</linearGradient>
+</defs>
+</svg>

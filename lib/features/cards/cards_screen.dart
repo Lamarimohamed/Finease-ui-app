@@ -1,0 +1,769 @@
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_text.dart';
+import '../../data/app_store.dart';
+import '../../data/models.dart';
+import '../../shared/widgets/finease_widgets.dart';
+import '../home/home_screen.dart';
+import 'order_physical_card_screen.dart';
+
+/// Cards hub faithfully implementing Figma:
+/// - Virtual card screen (`162:11176`)
+/// - Frozen virtual card (`173:6536`)
+/// - Limit bottom sheet (`173:6798`)
+/// - Card details behind passcode (`174:7902` / `174:9835`)
+/// - Physical card tab (`172:6200`)
+/// - Card management (`177:10173`)
+class CardsScreen extends StatefulWidget {
+  const CardsScreen({super.key});
+
+  @override
+  State<CardsScreen> createState() => _CardsScreenState();
+}
+
+class _CardsScreenState extends State<CardsScreen> {
+  int _segment = 0; // 0: Virtual card, 1: Physical card
+  int _cardIndex = 0;
+  final Set<String> _revealedCardIds = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
+    final cur = store.currencyObj;
+    final kind = _segment == 0 ? CardKind.virtual : CardKind.physical;
+    final filtered = store.cards.where((c) => c.kind == kind).toList();
+    if (_cardIndex >= filtered.length) _cardIndex = 0;
+    final activeCard = filtered.isNotEmpty ? filtered[_cardIndex] : null;
+    final cardTxs = store.allTransactionsSorted
+        .where((t) =>
+            t.type == TxType.cardPayment || t.type == TxType.transferOut)
+        .take(5)
+        .toList();
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        bottom: false,
+        child: CustomScrollView(
+          slivers: [
+            // Header
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Cards', style: AppText.largeTitle),
+                    TextButton.icon(
+                      onPressed: () async {
+                        if (_segment == 0) {
+                          await store.createVirtualCard();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('New virtual card created!'),
+                            ),
+                          );
+                        } else {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const OrderPhysicalCardScreen(),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.add,
+                          size: 18, color: AppColors.primary),
+                      label: Text(
+                        'Add',
+                        style: AppText.footnoteSemibold.copyWith(
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Segmented Picker: Virtual card / Physical card
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FinEaseSegmentedPicker(
+                  options: const ['Virtual card', 'Physical card'],
+                  selectedIndex: _segment,
+                  onChanged: (i) => setState(() {
+                    _segment = i;
+                    _cardIndex = 0;
+                  }),
+                ),
+              ),
+            ),
+
+            if (activeCard == null)
+              SliverToBoxAdapter(
+                child: _PhysicalCardPromo(
+                  onOrder: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const OrderPhysicalCardScreen(),
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              // Available to spend
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 14),
+                  child: Column(
+                    children: [
+                      Text(
+                        '${cur.symbol}${NumberFormat('#,##0.##').format(store.currentBalance)}',
+                        style: AppText.display,
+                      ),
+                      const SizedBox(height: 2),
+                      const Text('Available to spend',
+                          style: AppText.footnoteMedium),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Card Carousel
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 205,
+                  child: PageView.builder(
+                    controller: PageController(
+                      viewportFraction: 0.9,
+                      initialPage: _cardIndex,
+                    ),
+                    itemCount: filtered.length,
+                    onPageChanged: (i) => setState(() => _cardIndex = i),
+                    itemBuilder: (_, i) {
+                      final card = filtered[i];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: FinEaseCardWidget(
+                          card: card,
+                          revealDetails: _revealedCardIds.contains(card.id),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+
+              // Stepper dots
+              if (filtered.length > 1)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(filtered.length, (i) {
+                        final active = i == _cardIndex;
+                        return Container(
+                          width: active ? 24 : 8,
+                          height: 8,
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? AppColors.primary
+                                : AppColors.primary.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(100),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                ),
+
+              // 4 Card Quick Actions: Limit, Freeze, Show details, Settings
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _CardActionButton(
+                          icon: Icons.speed_rounded,
+                          label: 'Limit',
+                          onTap: () => _showLimitSheet(context, store, activeCard),
+                        ),
+                      ),
+                      Expanded(
+                        child: _CardActionButton(
+                          icon: activeCard.isFrozen
+                              ? Icons.lock_open_rounded
+                              : Icons.ac_unit_rounded,
+                          label: activeCard.isFrozen ? 'Unfreeze' : 'Freeze',
+                          highlighted: activeCard.isFrozen,
+                          onTap: () => store.toggleFreezeCard(activeCard.id),
+                        ),
+                      ),
+                      Expanded(
+                        child: _CardActionButton(
+                          icon: _revealedCardIds.contains(activeCard.id)
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          label: 'Show details',
+                          onTap: () => _toggleRevealDetails(store, activeCard),
+                        ),
+                      ),
+                      Expanded(
+                        child: _CardActionButton(
+                          icon: Icons.tune_rounded,
+                          label: 'Settings',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  CardManagementScreen(cardId: activeCard.id),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Spending limit progress bar
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.stroke),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Flexible(
+                              child: Text(
+                                'Monthly card limit',
+                                style: AppText.footnoteSemibold,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                '\$${NumberFormat('#,##0').format(activeCard.spentThisMonth)} / \$${NumberFormat('#,##0').format(activeCard.monthlyLimit)}',
+                                style: AppText.footnoteSemibold.copyWith(
+                                  color: AppColors.primary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(100),
+                          child: LinearProgressIndicator(
+                            value: (activeCard.spentThisMonth /
+                                    activeCard.monthlyLimit)
+                                .clamp(0.0, 1.0),
+                            minHeight: 6,
+                            backgroundColor: AppColors.stroke,
+                            valueColor:
+                                const AlwaysStoppedAnimation(AppColors.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // Card Transactions
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Transactions', style: AppText.footnoteSemibold),
+                      const SizedBox(height: 8),
+                      if (cardTxs.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.stroke),
+                          ),
+                          child: const Text(
+                            'No card transactions yet.',
+                            style: AppText.footnote,
+                          ),
+                        )
+                      else
+                        Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.stroke),
+                          ),
+                          child: Column(
+                            children: cardTxs.asMap().entries.map((e) {
+                              final isLast = e.key == cardTxs.length - 1;
+                              return Column(
+                                children: [
+                                  TransactionTile(
+                                    tx: e.value,
+                                    onTap: () => showTransactionDetailSheet(
+                                        context, e.value),
+                                  ),
+                                  if (!isLast)
+                                    const Divider(indent: 58, endIndent: 12),
+                                ],
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleRevealDetails(AppStore store, PaymentCard card) async {
+    if (_revealedCardIds.contains(card.id)) {
+      setState(() => _revealedCardIds.remove(card.id));
+      return;
+    }
+    final ok = await showPasscodeVerificationSheet(
+      context,
+      onVerify: store.verifyPasscode,
+      title: 'Card details',
+      subtitle:
+          'Enter your 4-digit passcode to view card details (demo: ${store.user?.passcode ?? '1234'})',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _revealedCardIds.add(card.id));
+    _showCardDetailsSheet(context, card);
+  }
+
+  void _showCardDetailsSheet(BuildContext context, PaymentCard card) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Card details', style: AppText.title2),
+              const SizedBox(height: 16),
+              _CopyableDetail('Cardholder', card.holder),
+              _CopyableDetail('Card number', card.formattedNumber),
+              _CopyableDetail('Expiry date', card.expiry),
+              _CopyableDetail('Security code (CVV)', card.cvv),
+              const SizedBox(height: 16),
+              PrimaryButton(
+                label: 'Done',
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLimitSheet(BuildContext context, AppStore store, PaymentCard card) {
+    double tempLimit = card.monthlyLimit.clamp(50.0, 25000.0);
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Limit', style: AppText.title2),
+                const SizedBox(height: 6),
+                const Text(
+                  'Adjust the monthly spending limit for this card.',
+                  style: AppText.footnote,
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: Text(
+                    '\$${NumberFormat('#,##0.00').format(tempLimit)}',
+                    style: AppText.display.copyWith(color: AppColors.primary),
+                  ),
+                ),
+                Slider(
+                  value: tempLimit,
+                  min: 50,
+                  max: 25000,
+                  divisions: 100,
+                  activeColor: AppColors.primary,
+                  onChanged: (v) => setModalState(() => tempLimit = v),
+                ),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('\$50.00', style: AppText.caption1),
+                    Text('\$25,000.00', style: AppText.caption1),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                PrimaryButton(
+                  label: 'Save limit',
+                  onPressed: () {
+                    store.updateCardLimit(card.id, tempLimit);
+                    Navigator.of(ctx).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Card limit updated')),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhysicalCardPromo extends StatelessWidget {
+  final VoidCallback onOrder;
+  const _PhysicalCardPromo({required this.onOrder});
+
+  @override
+  Widget build(BuildContext context) {
+    const preview = PaymentCard(
+      id: 'preview_physical',
+      kind: CardKind.physical,
+      holder: 'John Doe',
+      number: '1234954624863971',
+      expiry: '05/27',
+      cvv: '000',
+    );
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          const SizedBox(height: 8),
+          const FinEaseCardWidget(card: preview),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.stroke),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Physical card', style: AppText.heading),
+                    Text('50.00 USD', style: AppText.subheadingSemibold),
+                  ],
+                ),
+                SizedBox(height: 12),
+                _PerkRow(text: 'All the benefits of the virtual card.'),
+                SizedBox(height: 8),
+                _PerkRow(text: 'Support large ATM withdrawals.'),
+                SizedBox(height: 8),
+                _PerkRow(text: 'No monthly or annual fees.'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          PrimaryButton(
+            label: 'Order physical card',
+            onPressed: onOrder,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PerkRow extends StatelessWidget {
+  final String text;
+  const _PerkRow({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Icon(Icons.check_circle_rounded,
+            size: 18, color: AppColors.primary),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: AppText.footnoteMedium)),
+      ],
+    );
+  }
+}
+
+class _CardActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  const _CardActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: highlighted ? AppColors.primary : AppColors.white,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: highlighted ? AppColors.primary : AppColors.primary,
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 22,
+              color: highlighted ? AppColors.white : AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(label, style: AppText.caption1.copyWith(color: AppColors.heading)),
+        ],
+      ),
+    );
+  }
+}
+
+class _CopyableDetail extends StatelessWidget {
+  final String label;
+  final String value;
+  const _CopyableDetail(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.stroke),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: AppText.caption1),
+              const SizedBox(height: 2),
+              Text(value, style: AppText.subheadingSemibold),
+            ],
+          ),
+          IconButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: value));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('$label copied')),
+              );
+            },
+            icon: const Icon(Icons.copy_rounded,
+                size: 18, color: AppColors.primary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Card Management screen matching Figma `Card settings Screen` (`177:10173`).
+class CardManagementScreen extends StatelessWidget {
+  final String cardId;
+
+  const CardManagementScreen({super.key, required this.cardId});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
+    final card = store.cards.where((c) => c.id == cardId).firstOrNull;
+    if (card == null) {
+      return const Scaffold(body: Center(child: Text('Card not found')));
+    }
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            const FinEaseTopBar(title: 'Card management'),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                children: [
+                  FinEaseCardWidget(card: card),
+                  const SizedBox(height: 20),
+                  const Text('Payment settings', style: AppText.footnoteSemibold),
+                  const SizedBox(height: 8),
+                  Material(
+                    color: AppColors.white,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: AppColors.stroke),
+                    ),
+                    child: Column(
+                      children: [
+                        SwitchListTile.adaptive(
+                          value: card.onlinePayments,
+                          activeThumbColor: AppColors.primary,
+                          title: const Text('Online payments',
+                              style: AppText.subheadingSemibold),
+                          subtitle: const Text(
+                              'Allow e-commerce & recurring charges',
+                              style: AppText.caption1),
+                          onChanged: (v) => store.updateCardSettings(
+                            card.id,
+                            onlinePayments: v,
+                          ),
+                        ),
+                        const Divider(),
+                        SwitchListTile.adaptive(
+                          value: card.contactless,
+                          activeThumbColor: AppColors.primary,
+                          title: const Text('Contactless / Apple Pay',
+                              style: AppText.subheadingSemibold),
+                          subtitle: const Text('Tap-to-pay at terminals',
+                              style: AppText.caption1),
+                          onChanged: (v) => store.updateCardSettings(
+                            card.id,
+                            contactless: v,
+                          ),
+                        ),
+                        const Divider(),
+                        SwitchListTile.adaptive(
+                          value: card.atmWithdrawals,
+                          activeThumbColor: AppColors.primary,
+                          title: const Text('ATM withdrawals',
+                              style: AppText.subheadingSemibold),
+                          subtitle: const Text('Enable cash withdrawals',
+                              style: AppText.caption1),
+                          onChanged: (v) => store.updateCardSettings(
+                            card.id,
+                            atmWithdrawals: v,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Material(
+                    color: AppColors.white,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: AppColors.stroke),
+                    ),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          title: const Text('Modify billing address',
+                              style: AppText.subheadingSemibold),
+                          subtitle: Text(
+                            store.user?.address ?? '420 Market Street',
+                            style: AppText.caption1,
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Billing address synced from Profile details',
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Divider(),
+                        ListTile(
+                          title: const Text('Reissue card',
+                              style: AppText.subheadingSemibold),
+                          subtitle: const Text(
+                            'Generate a fresh card number instantly',
+                            style: AppText.caption1,
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () async {
+                            await store.createVirtualCard();
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Replacement card issued'),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  SecondaryButton(
+                    label: 'Delete card',
+                    borderColor: AppColors.error,
+                    textColor: AppColors.error,
+                    onPressed: store.cards.length <= 1
+                        ? () => ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'You must keep at least one active card.',
+                                ),
+                              ),
+                            )
+                        : () async {
+                            await store.deleteCard(card.id);
+                            if (!context.mounted) return;
+                            Navigator.of(context).pop();
+                          },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

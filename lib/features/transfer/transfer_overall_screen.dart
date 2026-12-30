@@ -1,0 +1,284 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_text.dart';
+import '../../data/app_store.dart';
+import '../../data/models.dart';
+import '../../shared/widgets/finease_widgets.dart';
+import '../home/home_screen.dart';
+import 'transfer_form_screen.dart';
+
+/// Transfer hub tab matching Figma `Transfer overall screen` (`188:12357`).
+class TransferOverallScreen extends StatefulWidget {
+  const TransferOverallScreen({super.key});
+
+  @override
+  State<TransferOverallScreen> createState() => _TransferOverallScreenState();
+}
+
+class _TransferOverallScreenState extends State<TransferOverallScreen> {
+  final _searchCtrl = TextEditingController();
+  int _tab = 0; // 0: Standard transfer, 1: Own transfer
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<AppStore>();
+    final query = _searchCtrl.text.trim().toLowerCase();
+
+    final contacts = store.contacts.where((c) {
+      if (query.isEmpty) return true;
+      return c.name.toLowerCase().contains(query) ||
+          c.accountNumber.contains(query);
+    }).toList();
+
+    final transferTxs = store.allTransactionsSorted.where((t) {
+      final isTransfer =
+          t.type == TxType.transferOut || t.type == TxType.transferIn;
+      if (!isTransfer) return false;
+      if (query.isEmpty) return true;
+      return t.title.toLowerCase().contains(query);
+    }).toList();
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Transfer', style: AppText.largeTitle),
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TransferFormScreen(
+                          initialOwnTransfer: _tab == 1,
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.add, size: 18, color: AppColors.primary),
+                    label: Text(
+                      'Add new',
+                      style: AppText.footnoteSemibold.copyWith(
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.stroke),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.search, size: 18, color: AppColors.body),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        style: AppText.subheading,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          hintText: 'Search contacts or transfers',
+                          hintStyle: AppText.footnote,
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FinEaseSegmentedPicker(
+                options: const ['Standard transfer', 'Own transfer'],
+                selectedIndex: _tab,
+                onChanged: (i) => setState(() => _tab = i),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                children: [
+                  if (_tab == 0) ...[
+                    const Text('Contacts', style: AppText.footnoteSemibold),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 86,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: contacts.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 14),
+                        itemBuilder: (_, i) {
+                          final c = contacts[i];
+                          return GestureDetector(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    TransferFormScreen(initialContact: c),
+                              ),
+                            ),
+                            child: SizedBox(
+                              width: 68,
+                              child: Column(
+                                children: [
+                                  Container(
+                                    width: 50,
+                                    height: 50,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primaryLight,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: AppColors.primary
+                                            .withValues(alpha: 0.25),
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      c.initials,
+                                      style: AppText.subheadingSemibold
+                                          .copyWith(color: AppColors.primary),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    c.name.split(' ').first,
+                                    style: AppText.caption1.copyWith(
+                                      color: AppColors.heading,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ] else ...[
+                    const Text('Your multi-currency wallets',
+                        style: AppText.footnoteSemibold),
+                    const SizedBox(height: 10),
+                    Material(
+                      color: AppColors.white,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: const BorderSide(color: AppColors.stroke),
+                      ),
+                      child: Column(
+                        children: Currency.all.take(4).map((c) {
+                          final bal = store.balances[c.code] ?? 0;
+                          return ListTile(
+                            leading: CurrencyFlag(currency: c, width: 26, height: 19),
+                            title: Text(c.name, style: AppText.subheadingSemibold),
+                            subtitle: Text(
+                              '${c.symbol}${NumberFormat('#,##0.00').format(bal)}',
+                              style: AppText.footnote,
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const TransferFormScreen(
+                                  initialOwnTransfer: true,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
+
+                  const Text('Recent transfers', style: AppText.footnoteSemibold),
+                  const SizedBox(height: 8),
+                  if (transferTxs.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.stroke),
+                      ),
+                      child: const Text(
+                        'No recent transfers found.',
+                        style: AppText.footnote,
+                      ),
+                    )
+                  else
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.stroke),
+                      ),
+                      child: Column(
+                        children: transferTxs.asMap().entries.map((e) {
+                          final isLast = e.key == transferTxs.length - 1;
+                          return Column(
+                            children: [
+                              TransactionTile(
+                                tx: e.value,
+                                onTap: () => showTransactionDetailSheet(
+                                  context,
+                                  e.value,
+                                ),
+                              ),
+                              if (!isLast) const Divider(indent: 58, endIndent: 12),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  PrimaryButton(
+                    label: 'Transfer money now',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TransferFormScreen(
+                          initialOwnTransfer: _tab == 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
