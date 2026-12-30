@@ -24,11 +24,19 @@ class FinEaseApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => AppStore()..init(),
-      child: MaterialApp(
-        title: 'FinEase',
-        debugShowCheckedModeBanner: false,
-        theme: buildAppTheme(),
-        home: const _RootGate(),
+      child: Consumer<AppStore>(
+        builder: (_, store, _) => MaterialApp(
+          title: 'FinEase',
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(),
+          locale: Locale(store.localeCode),
+          supportedLocales: const [
+            Locale('en'),
+            Locale('ar'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const _RootGate(),
+        ),
       ),
     );
   }

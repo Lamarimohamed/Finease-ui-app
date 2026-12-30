@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -235,7 +236,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const FinEaseTopBar(title: 'Transfer'),
+            FinEaseTopBar(title: context.tr('transfer')),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -243,7 +244,10 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     FinEaseSegmentedPicker(
-                      options: const ['Standard transfer', 'Own transfer'],
+                      options: [
+                        context.tr('standard_transfer'),
+                        context.tr('own_transfer'),
+                      ],
                       selectedIndex: _tab,
                       onChanged: (i) => setState(() => _tab = i),
                     ),
@@ -262,7 +266,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            "${store.user?.fullName ?? 'John Doe'}'s account (${cur.symbol}$balanceFormatted)",
+                            "${store.user?.fullName ?? 'John Doe'} (${cur.symbol}$balanceFormatted)",
                             style: AppText.heading,
                           ),
                           const SizedBox(height: 4),
@@ -283,7 +287,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                         children: [
                           Expanded(
                             child: FinEaseInput(
-                              label: 'Recipient full name',
+                              label: context.tr('recipient_name'),
                               hint: 'Kristin Watson',
                               controller: _nameCtrl,
                               onChanged: (_) => setState(() {}),
@@ -310,7 +314,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                       ),
                       const SizedBox(height: 12),
                       FinEaseInput(
-                        label: "Recipient's account number",
+                        label: context.tr('recipient_account'),
                         hint: '851593578426',
                         controller: _accountCtrl,
                         keyboardType: TextInputType.number,
@@ -331,7 +335,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Destination wallet',
+                              context.tr('to'),
                               style: AppText.caption1
                                   .copyWith(color: AppColors.primary),
                             ),
@@ -346,7 +350,9 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                                       children: [
                                         CurrencyFlag(currency: c),
                                         const SizedBox(width: 8),
-                                        Text('${c.name} (${c.code})'),
+                                        Text(
+                                          '${c.localizedName(context.isArabic)} (${c.code})',
+                                        ),
                                       ],
                                     ),
                                   );
@@ -365,7 +371,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
 
                     const SizedBox(height: 14),
 
-                    // Amount box (matches Figma transfer1.png: large input + "Amount" left & "Current balance: X USD" right)
+                    // Amount box
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -401,7 +407,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Amount', style: AppText.footnote),
+                              Text(context.tr('amount'), style: AppText.footnote),
                               const SizedBox(width: 8),
                               Flexible(
                                 child: GestureDetector(
@@ -410,7 +416,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                                         store.currentBalance.toStringAsFixed(2);
                                   }),
                                   child: Text(
-                                    'Current balance: $balanceFormatted ${cur.code}',
+                                    '${context.tr('current_balance')}: $balanceFormatted ${cur.code}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.end,
@@ -431,7 +437,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                     const SizedBox(height: 12),
 
                     FinEaseInput(
-                      label: 'Reference / Note (optional)',
+                      label: context.tr('note_optional'),
                       hint: 'e.g. Rent split',
                       controller: _noteCtrl,
                     ),
@@ -442,7 +448,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
-                label: 'Continue',
+                label: context.tr('continue'),
                 onPressed: canContinue ? () => _confirmAndSend(store) : null,
               ),
             ),

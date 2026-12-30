@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -60,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final txs = store.currentCurrencyTransactions;
     final primaryCard = store.cards.isNotEmpty ? store.cards.first : null;
     final hasPhysical = store.cards.any((c) => c.kind == CardKind.physical);
+    final isAr = context.isArabic;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -157,7 +159,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             CurrencyFlag(currency: currency),
                             const SizedBox(width: 6),
-                            Text(currency.name, style: AppText.subheading),
+                            Text(
+                              currency.localizedName(isAr),
+                              style: AppText.subheading,
+                            ),
                             const SizedBox(width: 8),
                             SvgPicture.asset(
                               'assets/figma/common/ic_chevron_down_bold.svg',
@@ -174,7 +179,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: AppText.display,
                     ),
                     const SizedBox(height: 6),
-                    const Text('Balance', style: AppText.subheadingSemibold),
+                    Text(context.tr('balance'),
+                        style: AppText.subheadingSemibold),
                     const SizedBox(height: 22),
 
                     // Small Actions Row: Add, Transfer, Send, Exchange
@@ -182,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Expanded(
                           child: _QuickAction(
-                            label: 'Add',
+                            label: context.tr('action_add'),
                             filled: true,
                             icon: SvgPicture.asset(
                               'assets/figma/common/ic_plus_white.svg',
@@ -198,7 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         Expanded(
                           child: _QuickAction(
-                            label: 'Transfer',
+                            label: context.tr('action_transfer'),
                             icon: SvgPicture.asset(
                               'assets/figma/common/ic_send_plane.svg',
                               width: 24,
@@ -213,7 +219,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         Expanded(
                           child: _QuickAction(
-                            label: 'Send',
+                            label: context.tr('action_send'),
                             icon: Transform.rotate(
                               angle: 1.5708, // 90 deg -> points up like Figma
                               child: SvgPicture.asset(
@@ -231,7 +237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         Expanded(
                           child: _QuickAction(
-                            label: 'Exchange',
+                            label: context.tr('action_exchange'),
                             icon: SvgPicture.asset(
                               'assets/figma/common/ic_exchange.svg',
                               width: 24,
@@ -261,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Transactions',
+                        Text(context.tr('transactions'),
                             style: AppText.footnoteSemibold),
                         if (txs.isNotEmpty)
                           GestureDetector(
@@ -270,7 +276,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               store.allTransactionsSorted,
                             ),
                             child: Text(
-                              'See all',
+                              context.tr('see_all'),
                               style: AppText.footnoteSemibold.copyWith(
                                 color: AppColors.primary,
                               ),
@@ -298,9 +304,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               height: 24,
                             ),
                             const SizedBox(width: 10),
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                "You don't have any transactions yet",
+                                context.tr('no_transactions'),
                                 style: AppText.footnoteMedium,
                               ),
                             ),
@@ -358,13 +364,13 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('My cards',
+                                  Text(context.tr('my_cards'),
                                       style: AppText.subheadingSemibold),
                                   const SizedBox(height: 4),
                                   Text(
                                     hasPhysical
-                                        ? '${store.cards.length} active cards ready to use'
-                                        : 'The virtual card is ready to use',
+                                        ? '${store.cards.length} ${context.tr('cards')}'
+                                        : context.tr('virtual_card_ready'),
                                     style: AppText.footnote,
                                   ),
                                 ],
@@ -382,8 +388,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       PrimaryButton(
                         height: 38,
                         label: hasPhysical
-                            ? 'Manage my cards'
-                            : 'Add a physical card',
+                            ? context.tr('manage_cards')
+                            : context.tr('add_physical_card'),
                         leading: hasPhysical
                             ? null
                             : SvgPicture.asset(
@@ -425,11 +431,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Automate Your Savings',
+                      Text(context.tr('automate_savings'),
                           style: AppText.subheadingSemibold),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Set up monthly deposits to grow your balance effortlessly.',
+                      Text(
+                        context.tr('automate_savings_sub'),
                         style: AppText.footnote,
                       ),
                       const SizedBox(height: 10),
@@ -453,9 +459,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               height: 22,
                             ),
                             const SizedBox(width: 8),
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                "Oops you haven't scheduled a deposit yet.",
+                                context.tr('no_schedule_yet'),
                                 style: AppText.footnoteMedium,
                               ),
                             ),
@@ -495,8 +501,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       PrimaryButton(
                         height: 38,
                         label: store.scheduledDeposits.isEmpty
-                            ? 'Schedule now'
-                            : 'Add another schedule',
+                            ? context.tr('schedule_now')
+                            : context.tr('add_schedule'),
                         onPressed: () =>
                             _showScheduleDepositSheet(context, store),
                       ),
@@ -545,15 +551,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('Invite friends and get \$\$\$',
+                              Text(context.tr('invite_title'),
                                   style: AppText.heading),
-                              SizedBox(height: 2),
+                              const SizedBox(height: 2),
                               Text(
-                                'Invite your friends to FinEase and win \$5 on each.',
+                                context.tr('invite_sub'),
                                 style: AppText.footnoteMedium,
                               ),
                             ],
@@ -577,7 +583,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Convert money', style: AppText.footnoteSemibold),
+                    Text(context.tr('convert_money'),
+                        style: AppText.footnoteSemibold),
                     const SizedBox(height: 10),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(16),
@@ -619,8 +626,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                               fontWeight: FontWeight.w400,
                                             ),
                                           ),
-                                          const TextSpan(
-                                            text: 'Updated just now',
+                                          TextSpan(
+                                            text: context.tr('updated_just_now'),
                                             style: AppText.footnoteMedium,
                                           ),
                                         ],
@@ -636,7 +643,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 10),
                     FinEaseInput(
-                      label: 'Amount in USD',
+                      label: context.tr('amount_in_usd'),
                       hint: '100.00',
                       controller: _convertFromCtrl,
                       keyboardType:
@@ -646,7 +653,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     FinEaseInput(
-                      label: 'Amount in EUR',
+                      label: context.tr('amount_in_eur'),
                       hint: '85.00',
                       controller: _convertToCtrl,
                       readOnly: true,
@@ -655,7 +662,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 12),
                     PrimaryButton(
                       height: 42,
-                      label: 'Convert',
+                      label: context.tr('convert'),
                       onPressed: () {
                         final initial =
                             double.tryParse(_convertFromCtrl.text) ?? 100;
@@ -681,6 +688,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showCurrencyPicker(BuildContext context, AppStore store) {
+    final isAr = context.isArabic;
     showModalBottomSheet(
       context: context,
       builder: (ctx) => SafeArea(
@@ -701,29 +709,36 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text('Select wallet currency', style: AppText.heading),
+              Text(context.tr('select_currency'), style: AppText.heading),
               const SizedBox(height: 12),
-              ...Currency.all.map((c) {
-                final bal = store.balances[c.code] ?? 0;
-                final selected = c.code == store.selectedCurrency;
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                  leading: CurrencyFlag(currency: c, width: 28, height: 21),
-                  title: Text('${c.name} (${c.code})',
-                      style: AppText.subheadingSemibold),
-                  subtitle: Text(
-                    'Balance: ${_formatBalance(bal, c)}',
-                    style: AppText.footnote,
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: Currency.all.map((c) {
+                      final bal = store.balances[c.code] ?? 0;
+                      final selected = c.code == store.selectedCurrency;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        leading: CurrencyFlag(currency: c, width: 28, height: 21),
+                        title: Text('${c.localizedName(isAr)} (${c.code})',
+                            style: AppText.subheadingSemibold),
+                        subtitle: Text(
+                          '${context.tr('balance')}: ${_formatBalance(bal, c)}',
+                          style: AppText.footnote,
+                        ),
+                        trailing: selected
+                            ? const Icon(Icons.check_circle,
+                                color: AppColors.primary)
+                            : null,
+                        onTap: () {
+                          store.selectCurrency(c.code);
+                          Navigator.of(ctx).pop();
+                        },
+                      );
+                    }).toList(),
                   ),
-                  trailing: selected
-                      ? const Icon(Icons.check_circle, color: AppColors.primary)
-                      : null,
-                  onTap: () {
-                    store.selectCurrency(c.code);
-                    Navigator.of(ctx).pop();
-                  },
-                );
-              }),
+                ),
+              ),
             ],
           ),
         ),

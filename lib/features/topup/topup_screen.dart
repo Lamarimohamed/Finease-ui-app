@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -89,16 +90,16 @@ class _TopUpScreenState extends State<TopUpScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text('Transaction processed', style: AppText.title2),
+            Text(context.tr('tx_processed'), style: AppText.title2),
             const SizedBox(height: 6),
             Text(
-              '+${store.currencyObj.symbol}${_amount.toStringAsFixed(2)} added to your ${store.currencyObj.name} balance.',
-              style: AppText.footnote,
+              '+${store.currencyObj.symbol}${_amount.toStringAsFixed(2)}',
+              style: AppText.heading.copyWith(color: AppColors.primary),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
             PrimaryButton(
-              label: 'Back to Home',
+              label: context.tr('back_to_home'),
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).pop();
@@ -120,7 +121,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const FinEaseTopBar(title: 'Top up account'),
+            FinEaseTopBar(title: context.tr('top_up_account')),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -141,7 +142,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Amount to add',
+                              Text(context.tr('amount_to_add'),
                                   style: AppText.caption1),
                               Row(
                                 children: [
@@ -206,30 +207,30 @@ class _TopUpScreenState extends State<TopUpScreen> {
                     ),
 
                     const SizedBox(height: 20),
-                    const Text('Choose top-up method',
+                    Text(context.tr('choose_topup_method'),
                         style: AppText.footnoteSemibold),
                     const SizedBox(height: 10),
 
                     _MethodTile(
                       icon: Icons.credit_card_rounded,
-                      title: 'Debit or credit card',
-                      subtitle: 'Instant • Zero fee on first \$1,000/mo',
+                      title: context.tr('debit_credit_card'),
+                      subtitle: 'Visa / Mastercard',
                       selected: _methodIndex == 0,
                       onTap: () => setState(() => _methodIndex = 0),
                     ),
                     const SizedBox(height: 8),
                     _MethodTile(
                       icon: Icons.account_balance_rounded,
-                      title: 'Open banking transfer',
-                      subtitle: 'Connect your bank account securely',
+                      title: context.tr('open_banking'),
+                      subtitle: _selectedBank,
                       selected: _methodIndex == 1,
                       onTap: () => setState(() => _methodIndex = 1),
                     ),
                     const SizedBox(height: 8),
                     _MethodTile(
                       icon: Icons.receipt_long_rounded,
-                      title: 'Transfer manually',
-                      subtitle: 'Get account detail to send a wire',
+                      title: context.tr('transfer_manually'),
+                      subtitle: 'IBAN / SWIFT',
                       selected: _methodIndex == 2,
                       onTap: () => setState(() => _methodIndex = 2),
                     ),

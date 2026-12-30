@@ -3,8 +3,8 @@ import 'package:finease/features/exchange/exchange_screen.dart';
 import 'package:finease/features/topup/topup_screen.dart';
 import 'package:finease/features/transfer/transfer_form_screen.dart';
 import 'package:finease/main.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,7 +13,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('AppStore handles login, top-up, transfer, exchange, and card freeze',
+  test('AppStore handles login, top-up, transfer, exchange, locale, and card freeze',
       () async {
     final store = AppStore();
     await store.init();
@@ -22,6 +22,10 @@ void main() {
     final err = await store.login('john.doe@finease.com', 'Password123!');
     expect(err, isNull);
     expect(store.isAuthenticated, isTrue);
+
+    // Language toggle persists
+    await store.setLocale('ar');
+    expect(store.localeCode, 'ar');
 
     final startUsd = store.balances['USD']!;
 
@@ -63,7 +67,7 @@ void main() {
     expect(store.cards.first.monthlyLimit, 7500);
   });
 
-  testWidgets('Full app renders all 5 tabs & modal flows cleanly at 375x812',
+  testWidgets('Full app renders English & Arabic RTL tabs cleanly at 375x812',
       (tester) async {
     tester.view.physicalSize = const Size(375, 812);
     tester.view.devicePixelRatio = 1.0;
@@ -71,35 +75,42 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const FinEaseApp());
-    await tester.pump(const Duration(milliseconds: 1600));
+    // Wait for animated splash screen to transition into onboarding
+    await tester.pump(const Duration(milliseconds: 2300));
     await tester.pumpAndSettle();
 
-    // Onboarding renders
+    // Onboarding renders in English with Arabic toggle
     expect(find.text('Sign up'), findsOneWidget);
-    expect(find.text('Log in'), findsOneWidget);
+    expect(find.text('العربية'), findsOneWidget);
 
-    // Log in via Demo button
-    await tester.tap(find.text('Log in'));
+    // Toggle to Arabic RTL on Onboarding
+    await tester.tap(find.text('العربية'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Demo'));
+    expect(find.text('إنشاء حساب'), findsOneWidget);
+    expect(find.text('تسجيل الدخول'), findsOneWidget);
+
+    // Log in via Demo button (in Arabic)
+    await tester.tap(find.text('تسجيل الدخول'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('تجربة'));
     await tester.pumpAndSettle();
 
-    // Home renders
-    expect(find.text('Balance'), findsOneWidget);
-    expect(find.text('My cards'), findsOneWidget);
+    // Home renders in Arabic RTL
+    expect(find.text('الرصيد'), findsOneWidget);
+    expect(find.text('بطاقاتي'), findsOneWidget);
 
-    // Switch through Cards, Insights, Profile tabs
-    await tester.tap(find.text('Cards'));
+    // Switch through Cards, Insights, Profile tabs in Arabic RTL
+    await tester.tap(find.text('البطاقات'));
     await tester.pumpAndSettle();
-    expect(find.text('Virtual card'), findsOneWidget);
+    expect(find.text('بطاقة افتراضية'), findsOneWidget);
 
-    await tester.tap(find.text('Insights'));
+    await tester.tap(find.text('التحليلات'));
     await tester.pumpAndSettle();
-    expect(find.text('Average monthly spending'), findsOneWidget);
+    expect(find.text('متوسط الإنفاق الشهري'), findsOneWidget);
 
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('حسابي'));
     await tester.pumpAndSettle();
-    expect(find.text('Personal details'), findsOneWidget);
+    expect(find.text('المعلومات الشخصية'), findsOneWidget);
   });
 
   testWidgets('TopUp, TransferForm, and Exchange render without overflow',

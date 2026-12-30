@@ -4,19 +4,23 @@ import 'dart:convert';
 class Currency {
   final String code;
   final String name;
+  final String nameAr;
   final String symbol;
   final String flagAsset;
 
-  const Currency(this.code, this.name, this.symbol, this.flagAsset);
+  const Currency(this.code, this.name, this.nameAr, this.symbol, this.flagAsset);
 
-  static const usd = Currency('USD', 'US Dollar', '\$', 'assets/figma/common/flag_us.svg');
-  static const eur = Currency('EUR', 'Euro', '€', 'assets/figma/common/flag_eu.svg');
-  static const gbp = Currency('GBP', 'British Pound', '£', 'assets/figma/common/flag_gb.svg');
-  static const jpy = Currency('JPY', 'Japanese Yen', '¥', 'assets/figma/common/flag_jp.svg');
-  static const chf = Currency('CHF', 'Swiss Franc', 'CHF ', 'assets/figma/common/flag_ch.svg');
-  static const cad = Currency('CAD', 'Canadian Dollar', 'C\$', 'assets/figma/common/flag_ca.svg');
+  String localizedName(bool isArabic) => isArabic ? nameAr : name;
 
-  static const all = [usd, eur, gbp, jpy, chf, cad];
+  static const usd = Currency('USD', 'US Dollar', 'الدولار الأمريكي', '\$', 'assets/figma/common/flag_us.svg');
+  static const eur = Currency('EUR', 'Euro', 'اليورو', '€', 'assets/figma/common/flag_eu.svg');
+  static const dzd = Currency('DZD', 'Algerian Dinar', 'الدينار الجزائري', 'د.ج ', 'assets/figma/common/flag_dz.svg');
+  static const gbp = Currency('GBP', 'British Pound', 'الجنيه الإسترليني', '£', 'assets/figma/common/flag_gb.svg');
+  static const jpy = Currency('JPY', 'Japanese Yen', 'الين الياباني', '¥', 'assets/figma/common/flag_jp.svg');
+  static const chf = Currency('CHF', 'Swiss Franc', 'الفرنك السويسري', 'CHF ', 'assets/figma/common/flag_ch.svg');
+  static const cad = Currency('CAD', 'Canadian Dollar', 'الدولار الكندي', 'C\$', 'assets/figma/common/flag_ca.svg');
+
+  static const all = [usd, eur, dzd, gbp, jpy, chf, cad];
 
   static Currency byCode(String code) =>
       all.firstWhere((c) => c.code == code, orElse: () => usd);
@@ -25,6 +29,7 @@ class Currency {
   static const usdRates = <String, double>{
     'USD': 1.0,
     'EUR': 0.85,
+    'DZD': 134.5,
     'GBP': 0.74,
     'JPY': 149.5,
     'CHF': 0.79,

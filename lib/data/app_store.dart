@@ -109,6 +109,7 @@ class AppStore extends ChangeNotifier {
   bool hasSeenOnboarding = false;
   bool isAuthenticated = false;
   int currentTab = 0; // 0: Home, 1: Cards, 2: Transfers, 3: Insights, 4: Profile
+  String localeCode = 'en'; // 'en' | 'ar'
 
   UserProfile? user;
   final List<UserProfile> registeredUsers = [];
@@ -117,6 +118,7 @@ class AppStore extends ChangeNotifier {
   Map<String, double> balances = {
     'USD': 2450.00,
     'EUR': 640.50,
+    'DZD': 45000.00,
     'GBP': 310.00,
     'JPY': 0,
     'CHF': 0,
@@ -197,6 +199,7 @@ class AppStore extends ChangeNotifier {
     balances = {
       'USD': 2450.00,
       'EUR': 640.50,
+      'DZD': 45000.00,
       'GBP': 310.00,
       'JPY': 18500.00,
       'CHF': 0.0,
@@ -389,6 +392,7 @@ class AppStore extends ChangeNotifier {
     final data = {
       'hasSeenOnboarding': hasSeenOnboarding,
       'isAuthenticated': isAuthenticated,
+      'localeCode': localeCode,
       'selectedCurrency': selectedCurrency,
       'user': user?.toJson(),
       'registeredUsers': registeredUsers.map((u) => u.toJson()).toList(),
@@ -407,6 +411,7 @@ class AppStore extends ChangeNotifier {
   void _loadFromJson(Map<String, dynamic> j) {
     hasSeenOnboarding = j['hasSeenOnboarding'] ?? false;
     isAuthenticated = j['isAuthenticated'] ?? false;
+    localeCode = j['localeCode'] ?? 'en';
     selectedCurrency = j['selectedCurrency'] ?? 'USD';
     if (j['user'] != null) {
       user = UserProfile.fromJson(j['user'] as Map<String, dynamic>);
@@ -443,6 +448,13 @@ class AppStore extends ChangeNotifier {
   void setTab(int index) {
     if (currentTab == index) return;
     currentTab = index;
+    notifyListeners();
+  }
+
+  Future<void> setLocale(String code) async {
+    if (localeCode == code) return;
+    localeCode = code;
+    await _persist();
     notifyListeners();
   }
 

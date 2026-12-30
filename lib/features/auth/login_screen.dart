@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -89,20 +90,22 @@ class _LoginScreenState extends State<LoginScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _step == 0 ? 'Log in' : 'Enter password',
+                      _step == 0
+                          ? context.tr('log_in')
+                          : context.tr('enter_password'),
                       style: AppText.largeTitle,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       _step == 0
-                          ? 'Enter the email address you use to sign in to FinEase.'
-                          : 'Enter your password for ${_emailCtrl.text.trim()}.',
+                          ? context.tr('login_email_sub')
+                          : '${context.tr('enter_password')} (${_emailCtrl.text.trim()})',
                       style: AppText.footnote.copyWith(fontSize: 14),
                     ),
                     const SizedBox(height: 24),
                     if (_step == 0)
                       FinEaseInput(
-                        label: 'Email address',
+                        label: context.tr('email_address'),
                         hint: 'john.doe@finease.com',
                         controller: _emailCtrl,
                         keyboardType: TextInputType.emailAddress,
@@ -116,8 +119,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       )
                     else
                       FinEaseInput(
-                        label: 'Password',
-                        hint: 'Enter your password',
+                        label: context.tr('password'),
+                        hint: context.tr('enter_password'),
                         controller: _passwordCtrl,
                         obscureText: _obscure,
                         prefix: const Icon(
@@ -145,7 +148,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
-                            "Don't have an account? ",
+                            context.tr('no_account'),
                             style: AppText.footnoteSemibold,
                           ),
                           GestureDetector(
@@ -155,7 +158,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             child: Text(
-                              'Sign up',
+                              context.tr('sign_up'),
                               style: AppText.footnoteSemibold.copyWith(
                                 color: AppColors.primary,
                               ),
@@ -193,8 +196,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Quick demo access',
+                                Text(
+                                  context.tr('quick_demo'),
                                   style: AppText.footnoteSemibold,
                                 ),
                                 Text(
@@ -209,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           TextButton(
                             onPressed: _demoLogin,
                             child: Text(
-                              'Demo',
+                              context.tr('demo'),
                               style: AppText.footnoteSemibold.copyWith(
                                 color: AppColors.primary,
                               ),
@@ -225,7 +228,9 @@ class _LoginScreenState extends State<LoginScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
-                label: _step == 0 ? 'Continue' : 'Log in',
+                label: _step == 0
+                    ? context.tr('continue')
+                    : context.tr('log_in'),
                 onPressed: canProceed ? _continue : null,
               ),
             ),

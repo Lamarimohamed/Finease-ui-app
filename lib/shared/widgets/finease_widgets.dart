@@ -1,6 +1,7 @@
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/models.dart';
@@ -288,13 +289,16 @@ class FinEaseTopBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               child: Padding(
                 padding: const EdgeInsets.all(8),
-                child: SvgPicture.asset(
-                  'assets/figma/common/ic_back_arrow.svg',
-                  width: 18,
-                  height: 16,
-                  colorFilter: const ColorFilter.mode(
-                    AppColors.primary,
-                    BlendMode.srcIn,
+                child: Transform.flip(
+                  flipX: Directionality.of(context) == TextDirection.rtl,
+                  child: SvgPicture.asset(
+                    'assets/figma/common/ic_back_arrow.svg',
+                    width: 18,
+                    height: 16,
+                    colorFilter: const ColorFilter.mode(
+                      AppColors.primary,
+                      BlendMode.srcIn,
+                    ),
                   ),
                 ),
               ),
@@ -728,15 +732,16 @@ class FinEaseCardWidget extends StatelessWidget {
                       borderRadius: BorderRadius.circular(100),
                       border: Border.all(color: Colors.white38),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.ac_unit, color: Colors.white, size: 16),
-                        SizedBox(width: 6),
+                        const Icon(Icons.ac_unit, color: Colors.white, size: 16),
+                        const SizedBox(width: 6),
                         Text(
-                          'Card Frozen',
-                          style: TextStyle(
+                          context.tr('card_frozen'),
+                          style: const TextStyle(
                             fontFamily: 'GeneralSans',
+                            fontFamilyFallback: ['ArabicSans'],
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
@@ -782,7 +787,7 @@ class FinEaseBottomNavBar extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 _NavTab(
-                  label: 'Home',
+                  label: context.tr('nav_home'),
                   iconAsset: currentIndex == 0
                       ? 'assets/figma/common/ic_home_active.svg'
                       : 'assets/figma/common/ic_home.svg',
@@ -790,7 +795,7 @@ class FinEaseBottomNavBar extends StatelessWidget {
                   onTap: () => onTap(0),
                 ),
                 _NavTab(
-                  label: 'Cards',
+                  label: context.tr('nav_cards'),
                   iconAsset: 'assets/figma/common/ic_card.svg',
                   active: currentIndex == 1,
                   onTap: () => onTap(1),
@@ -823,13 +828,13 @@ class FinEaseBottomNavBar extends StatelessWidget {
                   ),
                 ),
                 _NavTab(
-                  label: 'Insights',
+                  label: context.tr('nav_insights'),
                   iconAsset: 'assets/figma/common/ic_insights.svg',
                   active: currentIndex == 3,
                   onTap: () => onTap(3),
                 ),
                 _NavTab(
-                  label: 'Profile',
+                  label: context.tr('nav_profile'),
                   iconAsset: 'assets/figma/common/ic_user.svg',
                   active: currentIndex == 4,
                   onTap: () => onTap(4),

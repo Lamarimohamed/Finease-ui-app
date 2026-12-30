@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -10,10 +11,8 @@ import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../home/home_screen.dart';
 
-/// Profile screen faithfully matching Figma `Profile Screen` (`188:12566`):
-/// Sections: Profile (Personal details, Account details, Transactions history, Documents),
-/// General (Settings, Languages, Help and support),
-/// Legal (Terms & conditions, Privacy policy, Close account, Log out).
+/// Profile screen faithfully matching Figma `Profile Screen` (`188:12566`),
+/// now with interactive English / Arabic language switching.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
 
@@ -29,7 +28,7 @@ class ProfileScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
-            const Text('Profile', style: AppText.largeTitle),
+            Text(context.tr('profile'), style: AppText.largeTitle),
             const SizedBox(height: 16),
 
             // User header card
@@ -85,7 +84,9 @@ class ProfileScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${(user?.accountType ?? 'personal').toUpperCase()} ACCOUNT',
+                          (user?.accountType ?? 'personal') == 'business'
+                              ? context.tr('business_account').toUpperCase()
+                              : context.tr('personal_account').toUpperCase(),
                           style: AppText.caption2
                               .copyWith(color: AppColors.primary),
                         ),
@@ -97,98 +98,94 @@ class ProfileScreen extends StatelessWidget {
             ),
 
             const SizedBox(height: 20),
-            const _SectionLabel('Profile'),
+            _SectionLabel(context.tr('profile')),
             _MenuGroup(
               items: [
                 _MenuItem(
                   icon: Icons.person_outline_rounded,
-                  title: 'Personal details',
+                  title: context.tr('personal_details'),
                   subtitle: user?.phone ?? '',
                   onTap: () => _showPersonalDetailsSheet(context, store),
                 ),
                 _MenuItem(
                   icon: Icons.account_balance_outlined,
-                  title: 'Account details',
-                  subtitle: 'Account • ${user?.accountNumber ?? '167894264852'}',
+                  title: context.tr('account_details'),
+                  subtitle: user?.accountNumber ?? '167894264852',
                   onTap: () => _showAccountDetailsSheet(context, store),
                 ),
                 _MenuItem(
                   icon: Icons.receipt_long_outlined,
-                  title: 'Transactions history',
-                  subtitle: '${store.transactions.length} records',
+                  title: context.tr('tx_history'),
+                  subtitle: '${store.transactions.length}',
                   onTap: () => _showHistorySheet(context, store),
                 ),
                 _MenuItem(
                   icon: Icons.description_outlined,
-                  title: 'Documents',
-                  subtitle: 'Monthly statements & certificates',
+                  title: context.tr('documents'),
                   onTap: () => _showInfoDialog(
                     context,
-                    'Account Statements',
-                    'Your monthly statement for ${DateFormat('MMMM yyyy').format(DateTime.now())} is ready. Balance: ${store.currencyObj.symbol}${NumberFormat('#,##0.00').format(store.currentBalance)}.',
+                    context.tr('documents'),
+                    '${DateFormat('MMMM yyyy').format(DateTime.now())} — ${store.currencyObj.symbol}${NumberFormat('#,##0.00').format(store.currentBalance)}',
                   ),
                 ),
               ],
             ),
 
             const SizedBox(height: 18),
-            const _SectionLabel('General'),
+            _SectionLabel(context.tr('general')),
             _MenuGroup(
               items: [
                 _MenuItem(
                   icon: Icons.settings_outlined,
-                  title: 'Settings',
-                  subtitle: 'Notifications, security & demo data',
+                  title: context.tr('settings'),
                   onTap: () => _showSettingsSheet(context, store),
                 ),
                 _MenuItem(
                   icon: Icons.language_rounded,
-                  title: 'Languages',
-                  subtitle: 'English (US)',
-                  onTap: () => _showInfoDialog(
-                    context,
-                    'Language',
-                    'English (US) is currently active for the MVP.',
-                  ),
+                  title: context.tr('languages'),
+                  subtitle: store.localeCode == 'ar'
+                      ? context.tr('lang_ar')
+                      : context.tr('lang_en'),
+                  onTap: () => _showLanguageSheet(context, store),
                 ),
                 _MenuItem(
                   icon: Icons.help_outline_rounded,
-                  title: 'Help and support',
-                  subtitle: '24/7 FinEase support',
+                  title: context.tr('help_support'),
+                  subtitle: '24/7 FinEase',
                   onTap: () => _showInfoDialog(
                     context,
-                    'Help & Support',
-                    'Need help with a transfer or card? Contact support@finease.app or chat with our 24/7 team.',
+                    context.tr('help_support'),
+                    'support@finease.app',
                   ),
                 ),
               ],
             ),
 
             const SizedBox(height: 18),
-            const _SectionLabel('Legal'),
+            _SectionLabel(context.tr('legal')),
             _MenuGroup(
               items: [
                 _MenuItem(
                   icon: Icons.gavel_outlined,
-                  title: 'Terms & conditions',
+                  title: context.tr('terms'),
                   onTap: () => _showInfoDialog(
                     context,
-                    'Terms & Conditions',
-                    'FinEase provides multi-currency digital wallets, P2P transfers, and virtual/physical Visa cards.',
+                    context.tr('terms'),
+                    'FinEase multi-currency digital wallet & Visa card terms.',
                   ),
                 ),
                 _MenuItem(
                   icon: Icons.privacy_tip_outlined,
-                  title: 'Privacy policy',
+                  title: context.tr('privacy'),
                   onTap: () => _showInfoDialog(
                     context,
-                    'Privacy Policy',
-                    'All MVP data is stored locally on your device using SharedPreferences. No data leaves your device.',
+                    context.tr('privacy'),
+                    'All MVP data is stored locally on your device.',
                   ),
                 ),
                 _MenuItem(
                   icon: Icons.logout_rounded,
-                  title: 'Log out',
+                  title: context.tr('log_out'),
                   isDestructive: true,
                   onTap: () async {
                     await store.logout();
@@ -197,6 +194,52 @@ class ProfileScreen extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showLanguageSheet(BuildContext context, AppStore store) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.tr('select_language'), style: AppText.title2),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                leading: const Text('🇺🇸', style: TextStyle(fontSize: 24)),
+                title: const Text('English (US)', style: AppText.subheadingSemibold),
+                subtitle: const Text('Left-to-Right (LTR)', style: AppText.caption1),
+                trailing: store.localeCode == 'en'
+                    ? const Icon(Icons.check_circle, color: AppColors.primary)
+                    : null,
+                onTap: () {
+                  store.setLocale('en');
+                  Navigator.of(ctx).pop();
+                },
+              ),
+              const Divider(),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                leading: const Text('🇩🇿', style: TextStyle(fontSize: 24)),
+                title: const Text('العربية', style: AppText.subheadingSemibold),
+                subtitle: const Text('من اليمين إلى اليسار (RTL)', style: AppText.caption1),
+                trailing: store.localeCode == 'ar'
+                    ? const Icon(Icons.check_circle, color: AppColors.primary)
+                    : null,
+                onTap: () {
+                  store.setLocale('ar');
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );

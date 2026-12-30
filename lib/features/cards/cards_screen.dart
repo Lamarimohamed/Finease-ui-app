@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -57,7 +58,7 @@ class _CardsScreenState extends State<CardsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Cards', style: AppText.largeTitle),
+                    Text(context.tr('cards'), style: AppText.largeTitle),
                     TextButton.icon(
                       onPressed: () async {
                         if (_segment == 0) {
@@ -79,7 +80,7 @@ class _CardsScreenState extends State<CardsScreen> {
                       icon: const Icon(Icons.add,
                           size: 18, color: AppColors.primary),
                       label: Text(
-                        'Add',
+                        context.tr('add'),
                         style: AppText.footnoteSemibold.copyWith(
                           color: AppColors.primary,
                         ),
@@ -95,7 +96,10 @@ class _CardsScreenState extends State<CardsScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: FinEaseSegmentedPicker(
-                  options: const ['Virtual card', 'Physical card'],
+                  options: [
+                    context.tr('virtual_card'),
+                    context.tr('physical_card'),
+                  ],
                   selectedIndex: _segment,
                   onChanged: (i) => setState(() {
                     _segment = i;
@@ -127,8 +131,10 @@ class _CardsScreenState extends State<CardsScreen> {
                         style: AppText.display,
                       ),
                       const SizedBox(height: 2),
-                      const Text('Available to spend',
-                          style: AppText.footnoteMedium),
+                      Text(
+                        context.tr('available_to_spend'),
+                        style: AppText.footnoteMedium,
+                      ),
                     ],
                   ),
                 ),
@@ -193,7 +199,7 @@ class _CardsScreenState extends State<CardsScreen> {
                       Expanded(
                         child: _CardActionButton(
                           icon: Icons.speed_rounded,
-                          label: 'Limit',
+                          label: context.tr('limit'),
                           onTap: () => _showLimitSheet(context, store, activeCard),
                         ),
                       ),
@@ -202,7 +208,9 @@ class _CardsScreenState extends State<CardsScreen> {
                           icon: activeCard.isFrozen
                               ? Icons.lock_open_rounded
                               : Icons.ac_unit_rounded,
-                          label: activeCard.isFrozen ? 'Unfreeze' : 'Freeze',
+                          label: activeCard.isFrozen
+                              ? context.tr('unfreeze')
+                              : context.tr('freeze'),
                           highlighted: activeCard.isFrozen,
                           onTap: () => store.toggleFreezeCard(activeCard.id),
                         ),
@@ -212,14 +220,14 @@ class _CardsScreenState extends State<CardsScreen> {
                           icon: _revealedCardIds.contains(activeCard.id)
                               ? Icons.visibility_off_outlined
                               : Icons.visibility_outlined,
-                          label: 'Show details',
+                          label: context.tr('show_details'),
                           onTap: () => _toggleRevealDetails(store, activeCard),
                         ),
                       ),
                       Expanded(
                         child: _CardActionButton(
                           icon: Icons.tune_rounded,
-                          label: 'Settings',
+                          label: context.tr('settings'),
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) =>
@@ -250,9 +258,9 @@ class _CardsScreenState extends State<CardsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Flexible(
+                            Flexible(
                               child: Text(
-                                'Monthly card limit',
+                                context.tr('monthly_limit'),
                                 style: AppText.footnoteSemibold,
                                 overflow: TextOverflow.ellipsis,
                               ),

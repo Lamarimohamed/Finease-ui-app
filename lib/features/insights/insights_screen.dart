@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -25,6 +26,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   int _selectedMonth = 5; // 0..5 (Jul..Dec)
 
   static const _months = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  static const _monthsAr = ['يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   static const _baseMonthlyExpense = [1850.0, 2600.0, 2100.0, 2850.0, 2300.0, 0.0];
   static const _baseMonthlyIncome = [3200.0, 3400.0, 2900.0, 3800.0, 3500.0, 0.0];
 
@@ -32,6 +34,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final cur = store.currencyObj;
+    final months = context.isArabic ? _monthsAr : _months;
 
     final liveExpense = store.totalSpent(cur.code);
     final liveIncome = store.totalIncome(cur.code);
@@ -63,11 +66,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
-            const Text('Insights', style: AppText.largeTitle),
+            Text(context.tr('insights'), style: AppText.largeTitle),
             const SizedBox(height: 12),
 
             FinEaseSegmentedPicker(
-              options: const ['Expenses', 'Income'],
+              options: [context.tr('expenses'), context.tr('income')],
               selectedIndex: _mode,
               onChanged: (i) => setState(() => _mode = i),
             ),
@@ -99,7 +102,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
-                              '${_mode == 0 ? 'Spending' : 'Income'} in ${_months[_selectedMonth]}',
+                              '${_mode == 0 ? context.tr('expenses') : context.tr('income')} • ${months[_selectedMonth]}',
                               style: AppText.caption1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -119,8 +122,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
-                            const Text(
-                              'Monthly avg',
+                            Text(
+                              context.tr('monthly_avg'),
                               style: AppText.caption1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -183,14 +186,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
                               showTitles: true,
                               getTitlesWidget: (v, _) {
                                 final idx = v.toInt();
-                                if (idx < 0 || idx >= _months.length) {
+                                if (idx < 0 || idx >= months.length) {
                                   return const SizedBox.shrink();
                                 }
                                 final active = idx == _selectedMonth;
                                 return Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Text(
-                                    _months[idx],
+                                    months[idx],
                                     style: AppText.caption2.copyWith(
                                       color: active
                                           ? AppColors.primary
@@ -236,7 +239,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   child: _KpiCard(
                     value:
                         '${cur.symbol}${NumberFormat('#,##0.00').format(average)}',
-                    label: 'Average monthly spending',
+                    label: context.tr('avg_monthly_spending'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -244,7 +247,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   child: _KpiCard(
                     value:
                         '${cur.symbol}${NumberFormat('#,##0.00').format(liveExpense)}',
-                    label: 'Spending this month',
+                    label: context.tr('spending_this_month'),
                     highlight: true,
                   ),
                 ),
@@ -252,7 +255,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
             ),
 
             const SizedBox(height: 20),
-            const Text('Expenses by category', style: AppText.footnoteSemibold),
+            Text(context.tr('expenses_by_cat'), style: AppText.footnoteSemibold),
             const SizedBox(height: 10),
 
             if (sortedCats.isEmpty)

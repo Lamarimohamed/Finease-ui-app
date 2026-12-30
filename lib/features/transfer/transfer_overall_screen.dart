@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -32,6 +33,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final query = _searchCtrl.text.trim().toLowerCase();
+    final isAr = context.isArabic;
 
     final contacts = store.contacts.where((c) {
       if (query.isEmpty) return true;
@@ -59,7 +61,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Transfer', style: AppText.largeTitle),
+                  Text(context.tr('transfer'), style: AppText.largeTitle),
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
@@ -70,7 +72,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     ),
                     icon: const Icon(Icons.add, size: 18, color: AppColors.primary),
                     label: Text(
-                      'Add new',
+                      context.tr('add_new'),
                       style: AppText.footnoteSemibold.copyWith(
                         color: AppColors.primary,
                       ),
@@ -98,10 +100,10 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                       child: TextField(
                         controller: _searchCtrl,
                         style: AppText.subheading,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
                           border: InputBorder.none,
-                          hintText: 'Search contacts or transfers',
+                          hintText: context.tr('search_contacts'),
                           hintStyle: AppText.footnote,
                         ),
                         onChanged: (_) => setState(() {}),
@@ -117,7 +119,10 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: FinEaseSegmentedPicker(
-                options: const ['Standard transfer', 'Own transfer'],
+                options: [
+                  context.tr('standard_transfer'),
+                  context.tr('own_transfer'),
+                ],
                 selectedIndex: _tab,
                 onChanged: (i) => setState(() => _tab = i),
               ),
@@ -130,7 +135,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                 children: [
                   if (_tab == 0) ...[
-                    const Text('Contacts', style: AppText.footnoteSemibold),
+                    Text(context.tr('contacts'), style: AppText.footnoteSemibold),
                     const SizedBox(height: 10),
                     SizedBox(
                       height: 86,
@@ -187,7 +192,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     ),
                     const SizedBox(height: 14),
                   ] else ...[
-                    const Text('Your multi-currency wallets',
+                    Text(context.tr('your_wallets'),
                         style: AppText.footnoteSemibold),
                     const SizedBox(height: 10),
                     Material(
@@ -202,7 +207,8 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                           final bal = store.balances[c.code] ?? 0;
                           return ListTile(
                             leading: CurrencyFlag(currency: c, width: 26, height: 19),
-                            title: Text(c.name, style: AppText.subheadingSemibold),
+                            title: Text(c.localizedName(isAr),
+                                style: AppText.subheadingSemibold),
                             subtitle: Text(
                               '${c.symbol}${NumberFormat('#,##0.00').format(bal)}',
                               style: AppText.footnote,
@@ -222,7 +228,8 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     const SizedBox(height: 18),
                   ],
 
-                  const Text('Recent transfers', style: AppText.footnoteSemibold),
+                  Text(context.tr('recent_transfers'),
+                      style: AppText.footnoteSemibold),
                   const SizedBox(height: 8),
                   if (transferTxs.isEmpty)
                     Container(
@@ -232,8 +239,8 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppColors.stroke),
                       ),
-                      child: const Text(
-                        'No recent transfers found.',
+                      child: Text(
+                        context.tr('no_transactions'),
                         style: AppText.footnote,
                       ),
                     )
@@ -264,7 +271,7 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     ),
                   const SizedBox(height: 18),
                   PrimaryButton(
-                    label: 'Transfer money now',
+                    label: context.tr('transfer_now'),
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => TransferFormScreen(

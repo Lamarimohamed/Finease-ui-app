@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -98,16 +99,16 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                   color: AppColors.primary, size: 32),
             ),
             const SizedBox(height: 16),
-            const Text('Exchange complete', style: AppText.title2),
+            Text(context.tr('exchange_complete'), style: AppText.title2),
             const SizedBox(height: 6),
             Text(
-              'Converted ${fromCur.symbol}${NumberFormat('#,##0.00').format(_fromAmount)} to ${toCur.symbol}${NumberFormat('#,##0.00').format(_toAmount)}.',
-              style: AppText.footnote,
+              '${fromCur.symbol}${NumberFormat('#,##0.00').format(_fromAmount)} → ${toCur.symbol}${NumberFormat('#,##0.00').format(_toAmount)}',
+              style: AppText.heading.copyWith(color: AppColors.primary),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
             PrimaryButton(
-              label: 'Done',
+              label: context.tr('done'),
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).pop();
@@ -132,14 +133,15 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            const FinEaseTopBar(title: 'Exchange currency'),
+            FinEaseTopBar(title: context.tr('exchange_currency')),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Exchange $_fromCode', style: AppText.largeTitle),
+                    Text('${context.tr('exchange')} $_fromCode',
+                        style: AppText.largeTitle),
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -169,11 +171,11 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
 
                     // Convert (source) box
                     _CurrencyBox(
-                      label: 'Convert',
+                      label: context.tr('convert'),
                       currency: fromCur,
                       controller: _amountCtrl,
                       helperText:
-                          'Available: ${fromCur.symbol}${NumberFormat('#,##0.00').format(available)}',
+                          '${context.tr('balance')}: ${fromCur.symbol}${NumberFormat('#,##0.00').format(available)}',
                       isError: _fromAmount > available,
                       onMax: () => setState(
                         () => _amountCtrl.text = available.toStringAsFixed(2),
@@ -216,11 +218,11 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
 
                     // To (destination) box
                     _CurrencyBox(
-                      label: 'To',
+                      label: context.tr('to'),
                       currency: toCur,
                       readOnlyValue: NumberFormat('#,##0.00').format(_toAmount),
                       helperText:
-                          'Wallet balance: ${toCur.symbol}${NumberFormat('#,##0.00').format(store.balances[_toCode] ?? 0)}',
+                          '${context.tr('balance')}: ${toCur.symbol}${NumberFormat('#,##0.00').format(store.balances[_toCode] ?? 0)}',
                       onPickCurrency: (code) {
                         if (code == _fromCode) _fromCode = _toCode;
                         setState(() => _toCode = code);
@@ -235,21 +237,25 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppColors.stroke),
                       ),
-                      child: const Column(
+                      child: Column(
                         children: [
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('FinEase fee', style: AppText.footnote),
-                              Text('Free (0%)', style: AppText.footnoteSemibold),
+                              Text(context.tr('finease_fee'),
+                                  style: AppText.footnote),
+                              Text(context.tr('free_fee'),
+                                  style: AppText.footnoteSemibold),
                             ],
                           ),
-                          SizedBox(height: 6),
+                          const SizedBox(height: 6),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('Delivery', style: AppText.footnote),
-                              Text('Instant', style: AppText.footnoteSemibold),
+                              Text(context.tr('delivery'),
+                                  style: AppText.footnote),
+                              Text(context.tr('instant'),
+                                  style: AppText.footnoteSemibold),
                             ],
                           ),
                         ],
@@ -262,7 +268,7 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
-                label: 'Convert $_fromCode to $_toCode',
+                label: '${context.tr('convert')} $_fromCode → $_toCode',
                 onPressed: canExchange ? () => _executeExchange(store) : null,
               ),
             ),
