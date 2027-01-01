@@ -83,6 +83,7 @@ flutter:
     - assets/figma/cards/
     - assets/figma/insights/
     - assets/figma/profile/
+    - assets/config/
 
   fonts:
     - family: GeneralSans

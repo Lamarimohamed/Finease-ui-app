@@ -677,11 +677,111 @@ class PinVerifyResult {
   });
 }
 
+/// Deposit channels supported for Algeria.
+enum DepositMethod { algerianBank, baridiMob, linkedCard }
+
+/// Review status for manual bank / BaridiMob transfer deposits.
+enum DepositStatus { pending, approved, rejected }
+
+/// Per-user deposit request (bank RIB or BaridiMob RIP transfer awaiting review).
+class DepositRequest {
+  final String id;
+  final String userId;
+  final DepositMethod method;
+  final String providerName;
+  final String destinationAccount20; // Demo RIB or RIP
+  final String reference;
+  final int amountCentimes;
+  final String currency;
+  final String receiptPath;
+  final DepositStatus status;
+  final DateTime createdAt;
+  final DateTime? reviewedAt;
+  final String? rejectionReason;
+
+  const DepositRequest({
+    required this.id,
+    required this.userId,
+    required this.method,
+    required this.providerName,
+    required this.destinationAccount20,
+    required this.reference,
+    required this.amountCentimes,
+    required this.currency,
+    required this.receiptPath,
+    required this.status,
+    required this.createdAt,
+    this.reviewedAt,
+    this.rejectionReason,
+  });
+
+  DepositRequest copyWith({
+    DepositStatus? status,
+    DateTime? reviewedAt,
+    String? rejectionReason,
+  }) =>
+      DepositRequest(
+        id: id,
+        userId: userId,
+        method: method,
+        providerName: providerName,
+        destinationAccount20: destinationAccount20,
+        reference: reference,
+        amountCentimes: amountCentimes,
+        currency: currency,
+        receiptPath: receiptPath,
+        status: status ?? this.status,
+        createdAt: createdAt,
+        reviewedAt: reviewedAt ?? this.reviewedAt,
+        rejectionReason: rejectionReason ?? this.rejectionReason,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'method': method.name,
+        'providerName': providerName,
+        'destinationAccount20': destinationAccount20,
+        'reference': reference,
+        'amountCentimes': amountCentimes,
+        'currency': currency,
+        'receiptPath': receiptPath,
+        'status': status.name,
+        'createdAt': createdAt.toIso8601String(),
+        'reviewedAt': reviewedAt?.toIso8601String(),
+        'rejectionReason': rejectionReason,
+      };
+
+  factory DepositRequest.fromJson(Map<String, dynamic> j) => DepositRequest(
+        id: j['id'] as String,
+        userId: j['userId'] as String,
+        method: DepositMethod.values.firstWhere(
+          (e) => e.name == j['method'],
+          orElse: () => DepositMethod.algerianBank,
+        ),
+        providerName: j['providerName'] as String,
+        destinationAccount20: j['destinationAccount20'] as String,
+        reference: j['reference'] as String,
+        amountCentimes: (j['amountCentimes'] as num).toInt(),
+        currency: (j['currency'] as String?) ?? 'DZD',
+        receiptPath: j['receiptPath'] as String,
+        status: DepositStatus.values.firstWhere(
+          (e) => e.name == j['status'],
+          orElse: () => DepositStatus.pending,
+        ),
+        createdAt: DateTime.parse(j['createdAt'] as String),
+        reviewedAt: j['reviewedAt'] != null
+            ? DateTime.tryParse(j['reviewedAt'] as String)
+            : null,
+        rejectionReason: j['rejectionReason'] as String?,
+      );
+}
+
 /// Per-user isolated financial vault.
 ///
 /// Every registered user has their own [UserVault] keyed by `userId`, ensuring
 /// one user can never read or mutate another user's balances, cards, contacts,
-/// transactions, KYC submission, or notifications.
+/// transactions, KYC submission, deposits, or notifications.
 class UserVault {
   String selectedCurrency;
   Map<String, int> balancesCentimes;
@@ -691,6 +791,7 @@ class UserVault {
   List<ScheduledDeposit> scheduledDeposits;
   List<AppNotification> notifications;
   KycSubmission? kycSubmission;
+  List<DepositRequest> depositRequests;
 
   /// Maps processed `idempotencyKey` -> resulting transaction ID.
   Map<String, String> idempotencyRegistry;
@@ -704,6 +805,7 @@ class UserVault {
     List<ScheduledDeposit>? scheduledDeposits,
     List<AppNotification>? notifications,
     this.kycSubmission,
+    List<DepositRequest>? depositRequests,
     Map<String, String>? idempotencyRegistry,
   })  : balancesCentimes = balancesCentimes ??
             {for (final c in Currency.all) c.code: 0},
@@ -712,6 +814,7 @@ class UserVault {
         contacts = contacts ?? [],
         scheduledDeposits = scheduledDeposits ?? [],
         notifications = notifications ?? [],
+        depositRequests = depositRequests ?? [],
         idempotencyRegistry = idempotencyRegistry ?? {};
 
   UserVault deepCopy() => UserVault(
@@ -723,6 +826,7 @@ class UserVault {
         scheduledDeposits: List<ScheduledDeposit>.from(scheduledDeposits),
         notifications: List<AppNotification>.from(notifications),
         kycSubmission: kycSubmission,
+        depositRequests: List<DepositRequest>.from(depositRequests),
         idempotencyRegistry: Map<String, String>.from(idempotencyRegistry),
       );
 
@@ -735,6 +839,7 @@ class UserVault {
         'scheduledDeposits': scheduledDeposits.map((d) => d.toJson()).toList(),
         'notifications': notifications.map((n) => n.toJson()).toList(),
         'kycSubmission': kycSubmission?.toJson(),
+        'depositRequests': depositRequests.map((d) => d.toJson()).toList(),
         'idempotencyRegistry': idempotencyRegistry,
       };
 
@@ -760,6 +865,9 @@ class UserVault {
         kycSubmission: j['kycSubmission'] != null
             ? KycSubmission.fromJson(j['kycSubmission'] as Map<String, dynamic>)
             : null,
+        depositRequests: (j['depositRequests'] as List? ?? [])
+            .map((e) => DepositRequest.fromJson(e as Map<String, dynamic>))
+            .toList(),
         idempotencyRegistry:
             (j['idempotencyRegistry'] as Map<String, dynamic>? ?? {})
                 .map((k, v) => MapEntry(k, v as String)),

@@ -11,6 +11,7 @@ import '../core/security/password_hasher.dart';
 import '../features/wallet/transaction_filter.dart';
 import '../services/algeria_bills_service.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/deposit_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
 import '../services/otp_service.dart';
@@ -30,11 +31,15 @@ export '../services/algeria_bills_service.dart'
         MockAlgeriaBillsService,
         TelecomServiceType,
         TelecomSubscriberInfo;
+export '../services/deposit_service.dart' show DepositService, MockDepositService;
 export '../services/phone_topup_service.dart'
     show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
 export 'models.dart'
     show
         AppNotification,
+        DepositMethod,
+        DepositRequest,
+        DepositStatus,
         KycDocumentType,
         KycStatus,
         KycSubmission,
@@ -50,7 +55,7 @@ export '../services/p2p_directory_service.dart'
 ///
 /// - Stores all money in integer minor units (centimes).
 /// - Isolates balances, transactions, cards, contacts, scheduled deposits, KYC
-///   submissions, and notifications per user (`_vaultsByUserId[user.id]`).
+///   submissions, deposits, and notifications per user (`_vaultsByUserId[user.id]`).
 /// - Delegates balance-changing operations to [WalletLedgerService] (backed by
 ///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
 /// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
@@ -72,6 +77,7 @@ class AppStore extends ChangeNotifier {
   final P2pDirectoryService _directory;
   final AlgeriaBillsService _billsService;
   final PhoneTopUpService _phoneTopUpService;
+  final DepositService _depositService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -84,6 +90,7 @@ class AppStore extends ChangeNotifier {
     P2pDirectoryService? directory,
     AlgeriaBillsService? billsService,
     PhoneTopUpService? phoneTopUpService,
+    DepositService? depositService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -94,6 +101,7 @@ class AppStore extends ChangeNotifier {
         _directory = directory ?? const MockP2pDirectoryService(),
         _billsService = billsService ?? const MockAlgeriaBillsService(),
         _phoneTopUpService = phoneTopUpService ?? const MockPhoneTopUpService(),
+        _depositService = depositService ?? MockDepositService(now: now),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -1325,6 +1333,153 @@ class AppStore extends ChangeNotifier {
           idempotencyKey: key,
         );
       },
+    );
+  }
+
+  // ---- Deposits: Algerian Banks (RIB), BaridiMob (RIP), & Linked Card (OTP) ----
+
+  List<DepositRequest> get depositRequests =>
+      List.unmodifiable(_activeVault?.depositRequests ?? const []);
+
+  String generateDepositReference() => _depositService.generateReference();
+
+  Future<DepositRequest?> submitManualDeposit({
+    required DepositMethod method,
+    required String providerName,
+    required String destinationAccount20,
+    required String reference,
+    required int amountCentimes,
+    required String currency,
+    required String receiptPath,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return null;
+
+    final req = await _depositService.createPendingDeposit(
+      userId: u.id,
+      method: method,
+      providerName: providerName,
+      destinationAccount20: destinationAccount20,
+      reference: reference,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      receiptPath: receiptPath,
+    );
+    vault.depositRequests.insert(0, req);
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Deposit pending review',
+        body:
+            '${Money.format(amountCentimes, Currency.byCode(currency))} via $providerName (Ref $reference) awaiting demo approval.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return req;
+  }
+
+  /// Mock admin reviewer: approves (atomically crediting balance once) or rejects
+  /// a pending Algerian bank / BaridiMob deposit request.
+  Future<LedgerResult> reviewDepositDemo({
+    required String depositId,
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final idx = vault.depositRequests.indexWhere((d) => d.id == depositId);
+    if (idx < 0) {
+      return const LedgerResult(success: false, errorCode: 'not_found');
+    }
+    final current = vault.depositRequests[idx];
+    if (current.userId != u.id) {
+      throw StateError('Unauthorized: deposit belongs to another user.');
+    }
+    if (current.status != DepositStatus.pending) {
+      return LedgerResult(
+        success: current.status == DepositStatus.approved,
+        wasDuplicate: true,
+      );
+    }
+
+    if (!approve) {
+      vault.depositRequests[idx] = current.copyWith(
+        status: DepositStatus.rejected,
+        reviewedAt: _now(),
+        rejectionReason: rejectionReason ?? 'Transfer receipt could not be verified (Demo).',
+      );
+      vault.notifications.insert(
+        0,
+        AppNotification(
+          id: _uuid.v4(),
+          title: 'Deposit rejected (Demo)',
+          body:
+              '${current.providerName} deposit (${current.reference}) was rejected.',
+          date: _now(),
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return const LedgerResult(success: false, errorCode: 'deposit_rejected');
+    }
+
+    // Atomic credit using deposit ID as idempotency key (never double-credits)
+    final creditRes = await topUp(
+      amountCentimes: current.amountCentimes,
+      currency: current.currency,
+      methodLabel: '${current.providerName} (Demo • ${current.reference})',
+      idempotencyKey: 'dep_credit_${current.id}',
+    );
+    if (creditRes.success) {
+      vault.depositRequests[idx] = current.copyWith(
+        status: DepositStatus.approved,
+        reviewedAt: _now(),
+      );
+      await _persist();
+      notifyListeners();
+    }
+    return creditRes;
+  }
+
+  /// Requests a mock 3DS/OTP code for an Edahabia / CIB card deposit.
+  Future<OtpChallenge?> requestCardDepositOtp() async {
+    final u = user;
+    if (u == null) return null;
+    final phone = u.phone.isNotEmpty ? u.phone : '+213555234567';
+    return _otpService.sendOtp(phone);
+  }
+
+  /// Verifies the mock OTP and credits the wallet atomically from a linked card.
+  Future<LedgerResult> confirmCardOtpDeposit({
+    required String cardLabel,
+    required int amountCentimes,
+    required String currency,
+    required String challengeId,
+    required String otpCode,
+    String? idempotencyKey,
+  }) async {
+    final verify = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: otpCode,
+    );
+    if (!verify.success) {
+      return LedgerResult(
+        success: false,
+        errorCode: verify.errorCode ?? 'otp_invalid',
+      );
+    }
+    return topUp(
+      amountCentimes: amountCentimes,
+      currency: currency,
+      methodLabel: '$cardLabel (Demo OTP)',
+      idempotencyKey: idempotencyKey,
     );
   }
 

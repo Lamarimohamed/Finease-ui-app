@@ -3,14 +3,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/config/algerian_banks_config.dart';
 import '../../core/l10n/app_l10n.dart';
 import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
+import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 
-/// Top-Up Account flow matching Figma (`83:3808`, `84:3911`, `84:4026`, `85:5438`).
+/// Top-Up / Deposit screen preserving the Figma layout (`83:3808`) while
+/// replacing US banks with Algerian deposit channels:
+/// 0. Linked Edahabia / CIB card (Demo payment page with OTP; never stores PAN/CVV)
+/// 1. Algerian bank transfer (12 banks from `assets/config/algerian_banks.json`,
+///    searchable picker, demo 20-digit RIB + unique ref + receipt upload + demo admin review)
+/// 2. BaridiMob transfer (demo 20-digit RIP + unique ref + receipt upload + demo admin review)
 class TopUpScreen extends StatefulWidget {
   const TopUpScreen({super.key});
 
@@ -20,66 +27,155 @@ class TopUpScreen extends StatefulWidget {
 
 class _TopUpScreenState extends State<TopUpScreen> {
   static const _uuid = Uuid();
+  static const _quickAmounts = [500, 1000, 2500, 5000];
 
-  final _amountCtrl = TextEditingController(text: '250');
-  final _cardNumCtrl = TextEditingController(text: '4242 4242 4242 4242');
-  final _expiryCtrl = TextEditingController(text: '09/28');
-  final _cvvCtrl = TextEditingController(text: '321');
-  int _methodIndex = 0; // 0: card, 1: open banking, 2: manual transfer
-  String _selectedBank = 'Chase Bank';
+  final _amountCtrl = TextEditingController(text: '2500');
+  int _methodIndex = 0; // 0: Linked card (OTP), 1: Algerian bank, 2: BaridiMob
+  AlgerianBanksConfig? _banksConfig;
+  AlgerianBank? _selectedBank;
+  String? _selectedCardLabel;
+  PickedMedia? _receipt;
+  late String _reference;
   bool _processing = false;
   String _idempotencyKey = _uuid.v4();
 
-  static const _quickAmounts = [50, 100, 250, 500];
-  static const _banks = [
-    'Chase Bank',
-    'Bank of America',
-    'Wells Fargo',
-    'Citibank',
-    'HSBC',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _reference = context.read<AppStore>().generateDepositReference();
+    _loadBanks();
+  }
+
+  Future<void> _loadBanks() async {
+    try {
+      final cfg = await AlgerianBanksConfig.load();
+      if (!mounted) return;
+      setState(() {
+        _banksConfig = cfg;
+        _selectedBank ??= cfg.banks.isNotEmpty ? cfg.banks.first : null;
+      });
+    } catch (_) {
+      // Handled gracefully if asset bundle unavailable
+    }
+  }
 
   @override
   void dispose() {
     _amountCtrl.dispose();
-    _cardNumCtrl.dispose();
-    _expiryCtrl.dispose();
-    _cvvCtrl.dispose();
     super.dispose();
   }
 
   int get _amountCentimes => Money.parseToCentimes(_amountCtrl.text) ?? 0;
 
-  Future<void> _submit() async {
+  Future<void> _pickBank(BuildContext context) async {
+    final banks = _banksConfig?.banks ?? const [];
+    if (banks.isEmpty) return;
+    final isAr = context.isArabic;
+
+    final chosen = await showModalBottomSheet<AlgerianBank>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _BankSearchSheet(banks: banks, isArabic: isAr),
+    );
+    if (chosen != null && mounted) {
+      setState(() {
+        _selectedBank = chosen;
+        _reference = context.read<AppStore>().generateDepositReference();
+      });
+    }
+  }
+
+  Future<void> _pickReceipt(AppStore store) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(ctx.tr('dep_upload_receipt'), style: AppText.title2),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_camera_outlined,
+                  color: AppColors.primary,
+                ),
+                title: Text(ctx.tr('kyc_take_photo'), style: AppText.subheadingSemibold),
+                onTap: () => Navigator.of(ctx).pop('camera'),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(
+                  Icons.photo_library_outlined,
+                  color: AppColors.primary,
+                ),
+                title: Text(ctx.tr('kyc_choose_gallery'), style: AppText.subheadingSemibold),
+                onTap: () => Navigator.of(ctx).pop('gallery'),
+              ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.bolt_rounded, color: AppColors.primary),
+                title: Text(ctx.tr('kyc_use_demo_sample'), style: AppText.subheadingSemibold),
+                onTap: () => Navigator.of(ctx).pop('demo'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'demo') {
+      setState(() {
+        _receipt = PickedMedia(
+          path: 'demo://receipt_$_reference.jpg',
+          name: 'receipt_$_reference.jpg (Demo)',
+          isDemoSample: true,
+        );
+      });
+      return;
+    }
+    final picked = await store.mediaPicker.pickImage(
+      source: choice == 'camera' ? MediaSource.camera : MediaSource.gallery,
+    );
+    if (picked != null && mounted) {
+      setState(() => _receipt = picked);
+    }
+  }
+
+  Future<void> _submitCardOtp(AppStore store, String cardLabel) async {
     final amountCentimes = _amountCentimes;
     if (_processing || amountCentimes <= 0) return;
-    setState(() => _processing = true);
-    await Future.delayed(const Duration(milliseconds: 350));
-    if (!mounted) return;
 
-    final store = context.read<AppStore>();
-    final digitsOnly = _cardNumCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final safeLast4 = digitsOnly.length >= 4
-        ? digitsOnly.substring(digitsOnly.length - 4)
-        : digitsOnly.padLeft(4, '0');
-    final methodLabel = _methodIndex == 0
-        ? 'Demo Card •••• $safeLast4'
-        : _methodIndex == 1
-            ? 'Open banking • $_selectedBank'
-            : 'Manual bank transfer';
+    final challenge = await store.requestCardDepositOtp();
+    if (!mounted || challenge == null) return;
 
-    final res = await store.topUp(
-      amountCentimes: amountCentimes,
-      currency: store.selectedCurrency,
-      methodLabel: methodLabel,
-      idempotencyKey: _idempotencyKey,
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _CardOtpPaymentSheet(
+        cardLabel: cardLabel,
+        amountFormatted: Money.format(amountCentimes, store.currencyObj),
+        challenge: challenge,
+        onVerifyOtp: (code) async {
+          final res = await store.confirmCardOtpDeposit(
+            cardLabel: cardLabel,
+            amountCentimes: amountCentimes,
+            currency: store.selectedCurrency,
+            challengeId: challenge.challengeId,
+            otpCode: code,
+            idempotencyKey: _idempotencyKey,
+          );
+          if (res.success) {
+            _idempotencyKey = _uuid.v4();
+            return null;
+          }
+          return res.errorCode ?? 'otp_invalid';
+        },
+      ),
     );
-    if (!mounted) return;
-    setState(() {
-      _processing = false;
-      if (res.success) _idempotencyKey = _uuid.v4();
-    });
-    if (!res.success) return;
+    if (ok != true || !mounted) return;
 
     await showDialog(
       context: context,
@@ -125,10 +221,64 @@ class _TopUpScreenState extends State<TopUpScreen> {
     );
   }
 
+  Future<void> _submitManualDeposit(AppStore store) async {
+    final amountCentimes = _amountCentimes;
+    if (_processing || amountCentimes <= 0 || _receipt == null) return;
+
+    final isBaridiMob = _methodIndex == 2;
+    final destAccount = isBaridiMob
+        ? (_banksConfig?.baridiMobDemoRip ?? '00799999004512893401')
+        : (_selectedBank?.demoRib20 ?? '00200012120000123456');
+    final providerName = isBaridiMob
+        ? 'BaridiMob (Demo)'
+        : '${_selectedBank?.code ?? 'BEA'} (Demo)';
+
+    setState(() => _processing = true);
+    await store.submitManualDeposit(
+      method: isBaridiMob ? DepositMethod.baridiMob : DepositMethod.algerianBank,
+      providerName: providerName,
+      destinationAccount20: destAccount,
+      reference: _reference,
+      amountCentimes: amountCentimes,
+      currency: store.selectedCurrency,
+      receiptPath: _receipt!.path,
+    );
+    if (!mounted) return;
+    setState(() {
+      _processing = false;
+      _receipt = null;
+      _reference = store.generateDepositReference();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('dep_status_pending'))),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<AppStore>();
     final cur = store.currencyObj;
+    final isAr = context.isArabic;
+
+    final cardOptions = <String>[
+      'Edahabia (Demo) •••• 6011',
+      'CIB (Demo) •••• 8842',
+      ...store.cards.map(
+        (c) =>
+            '${c.kind == CardKind.physical ? 'Finease Physical' : 'Finease Virtual'} •••• ${c.safeLast4}',
+      ),
+    ];
+    final activeCardLabel =
+        cardOptions.contains(_selectedCardLabel) ? _selectedCardLabel! : cardOptions.first;
+
+    final bankName = _selectedBank?.localizedName(isAr) ??
+        'BEA (Banque Extérieure d\'Algérie)';
+    final demoRib = _selectedBank?.demoRib20 ?? '00200012120000123456';
+    final demoRip = _banksConfig?.baridiMobDemoRip ?? '00799999004512893401';
+
+    final canSubmit = !_processing &&
+        _amountCentimes > 0 &&
+        (_methodIndex == 0 || _receipt != null);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -142,7 +292,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Amount box
+                    // Amount box (unchanged Figma layout)
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -194,6 +344,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                           const SizedBox(height: 12),
                           Wrap(
                             spacing: 8,
+                            runSpacing: 8,
                             children: _quickAmounts.map((q) {
                               final selected = _amountCentimes == q * 100;
                               return ChoiceChip(
@@ -227,56 +378,31 @@ class _TopUpScreenState extends State<TopUpScreen> {
 
                     _MethodTile(
                       icon: Icons.credit_card_rounded,
-                      title: context.tr('debit_credit_card'),
-                      subtitle: 'Visa / Mastercard',
+                      title: context.tr('dep_card_title'),
+                      subtitle: context.tr('dep_card_sub'),
                       selected: _methodIndex == 0,
                       onTap: () => setState(() => _methodIndex = 0),
                     ),
                     const SizedBox(height: 8),
                     _MethodTile(
-                      icon: Icons.account_balance_rounded,
-                      title: context.tr('open_banking'),
-                      subtitle: _selectedBank,
+                      icon: Icons.account_balance_outlined,
+                      title: context.tr('dep_bank_title'),
+                      subtitle: '$bankName • Demo',
                       selected: _methodIndex == 1,
                       onTap: () => setState(() => _methodIndex = 1),
                     ),
                     const SizedBox(height: 8),
                     _MethodTile(
                       icon: Icons.receipt_long_rounded,
-                      title: context.tr('transfer_manually'),
-                      subtitle: 'IBAN / SWIFT',
+                      title: context.tr('dep_baridimob_title'),
+                      subtitle: context.tr('dep_baridimob_sub'),
                       selected: _methodIndex == 2,
                       onTap: () => setState(() => _methodIndex = 2),
                     ),
 
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 16),
 
                     if (_methodIndex == 0) ...[
-                      FinEaseInput(
-                        label: 'Card number',
-                        controller: _cardNumCtrl,
-                        keyboardType: TextInputType.number,
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FinEaseInput(
-                              label: 'Expiry (MM/YY)',
-                              controller: _expiryCtrl,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FinEaseInput(
-                              label: 'Security code',
-                              controller: _cvvCtrl,
-                              keyboardType: TextInputType.number,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ] else if (_methodIndex == 1) ...[
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -284,24 +410,60 @@ class _TopUpScreenState extends State<TopUpScreen> {
                         ),
                         decoration: BoxDecoration(
                           color: AppColors.white,
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(color: AppColors.stroke),
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value: _selectedBank,
+                            value: activeCardLabel,
                             isExpanded: true,
-                            items: _banks
-                                .map((b) =>
-                                    DropdownMenuItem(value: b, child: Text(b)))
+                            items: cardOptions
+                                .map((lbl) => DropdownMenuItem(
+                                      value: lbl,
+                                      child: Text(
+                                        lbl,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ))
                                 .toList(),
                             onChanged: (v) {
-                              if (v != null) setState(() => _selectedBank = v);
+                              if (v != null) {
+                                setState(() => _selectedCardLabel = v);
+                              }
                             },
                           ),
                         ),
                       ),
                     ] else ...[
+                      if (_methodIndex == 1) ...[
+                        Material(
+                          color: AppColors.white,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            side: const BorderSide(color: AppColors.stroke),
+                          ),
+                          child: ListTile(
+                            leading: const Icon(
+                              Icons.account_balance_outlined,
+                              color: AppColors.primary,
+                            ),
+                            title: Text(
+                              bankName,
+                              style: AppText.subheadingSemibold,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              context.tr('dep_select_bank'),
+                              style: AppText.caption1,
+                            ),
+                            trailing: const Icon(Icons.search_rounded),
+                            onTap: () => _pickBank(context),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -312,24 +474,152 @@ class _TopUpScreenState extends State<TopUpScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Your FinEase Account Details',
-                                style: AppText.subheadingSemibold),
-                            const SizedBox(height: 10),
                             _CopyRow(
-                              label: 'Account holder',
-                              value: store.user?.fullName ?? 'John Doe',
+                              label: _methodIndex == 1
+                                  ? context.tr('dep_demo_rib')
+                                  : context.tr('dep_demo_rip'),
+                              value: _methodIndex == 1 ? demoRib : demoRip,
                             ),
                             _CopyRow(
-                              label: 'Account number',
-                              value: store.user?.accountNumber ?? '167894264852',
+                              label: context.tr('dep_unique_ref'),
+                              value: _reference,
                             ),
-                            const _CopyRow(
-                              label: 'Routing / SWIFT',
-                              value: 'FINEUS33XXX',
+                            const SizedBox(height: 6),
+                            Text(
+                              context.tr('dep_demo_notice'),
+                              style: AppText.caption1
+                                  .copyWith(fontWeight: FontWeight.w400),
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      Material(
+                        color: AppColors.white,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          side: BorderSide(
+                            color: _receipt != null
+                                ? AppColors.primary
+                                : AppColors.stroke,
+                          ),
+                        ),
+                        child: ListTile(
+                          leading: Icon(
+                            _receipt != null
+                                ? Icons.check_circle_rounded
+                                : Icons.upload_file_outlined,
+                            color: _receipt != null
+                                ? AppColors.success
+                                : AppColors.primary,
+                          ),
+                          title: Text(
+                            _receipt != null
+                                ? context.tr('dep_receipt_uploaded')
+                                : context.tr('dep_upload_receipt'),
+                            style: AppText.subheadingSemibold,
+                          ),
+                          subtitle: _receipt != null
+                              ? Text(
+                                  _receipt!.name,
+                                  style: AppText.caption1,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              : null,
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _pickReceipt(store),
+                        ),
+                      ),
+                    ],
+
+                    if (store.depositRequests.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      Text(
+                        context.tr('dep_pending_title'),
+                        style: AppText.footnoteSemibold,
+                      ),
+                      const SizedBox(height: 8),
+                      ...store.depositRequests.take(5).map((dep) {
+                        final depCur = Currency.byCode(dep.currency);
+                        final statusKey = dep.status == DepositStatus.approved
+                            ? 'dep_status_approved'
+                            : dep.status == DepositStatus.rejected
+                                ? 'dep_status_rejected'
+                                : 'dep_status_pending';
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.stroke),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${dep.providerName} • ${Money.format(dep.amountCentimes, depCur)}',
+                                      style: AppText.subheadingSemibold,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    context.tr(statusKey),
+                                    style: AppText.caption1.copyWith(
+                                      color: dep.status == DepositStatus.approved
+                                          ? AppColors.success
+                                          : dep.status == DepositStatus.rejected
+                                              ? AppColors.error
+                                              : AppColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${context.tr('dep_unique_ref')}: ${dep.reference}',
+                                style: AppText.caption1,
+                              ),
+                              if (dep.status == DepositStatus.pending) ...[
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: PrimaryButton(
+                                        height: 36,
+                                        label: context.tr('dep_approve_admin'),
+                                        onPressed: () => store.reviewDepositDemo(
+                                          depositId: dep.id,
+                                          approve: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: SecondaryButton(
+                                        height: 36,
+                                        label: context.tr('dep_reject_admin'),
+                                        borderColor: AppColors.error,
+                                        textColor: AppColors.error,
+                                        onPressed: () => store.reviewDepositDemo(
+                                          depositId: dep.id,
+                                          approve: false,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }),
                     ],
                   ],
                 ),
@@ -338,12 +628,200 @@ class _TopUpScreenState extends State<TopUpScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
-                label: _methodIndex == 2
-                    ? 'Simulate incoming deposit'
-                    : '${context.tr('add')} ${Money.format(_amountCentimes, cur)}',
+                label: _methodIndex == 0
+                    ? context.tr('dep_pay_with_otp')
+                    : context.tr('dep_submit_pending'),
                 loading: _processing,
-                onPressed: _amountCentimes > 0 ? _submit : null,
+                onPressed: canSubmit
+                    ? () => _methodIndex == 0
+                        ? _submitCardOtp(store, activeCardLabel)
+                        : _submitManualDeposit(store)
+                    : null,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BankSearchSheet extends StatefulWidget {
+  final List<AlgerianBank> banks;
+  final bool isArabic;
+
+  const _BankSearchSheet({required this.banks, required this.isArabic});
+
+  @override
+  State<_BankSearchSheet> createState() => _BankSearchSheetState();
+}
+
+class _BankSearchSheetState extends State<_BankSearchSheet> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.banks
+        .where((b) => b.matchesQuery(_searchCtrl.text))
+        .toList();
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.of(context).viewInsets.bottom + 16,
+        ),
+        child: SizedBox(
+          height: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.tr('dep_select_bank'), style: AppText.title2),
+              const SizedBox(height: 10),
+              FinEaseInput(
+                label: context.tr('dep_bank_title'),
+                hint: context.tr('dep_search_bank'),
+                controller: _searchCtrl,
+                prefix: const Icon(Icons.search_rounded, size: 20),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const Divider(),
+                  itemBuilder: (_, i) {
+                    final bank = filtered[i];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.account_balance_outlined,
+                        color: AppColors.primary,
+                      ),
+                      title: Text(
+                        bank.localizedName(widget.isArabic),
+                        style: AppText.subheadingSemibold,
+                      ),
+                      subtitle: Text(
+                        '${bank.code} • Demo',
+                        style: AppText.caption1,
+                      ),
+                      onTap: () => Navigator.of(context).pop(bank),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CardOtpPaymentSheet extends StatefulWidget {
+  final String cardLabel;
+  final String amountFormatted;
+  final OtpChallenge challenge;
+  final Future<String?> Function(String code) onVerifyOtp;
+
+  const _CardOtpPaymentSheet({
+    required this.cardLabel,
+    required this.amountFormatted,
+    required this.challenge,
+    required this.onVerifyOtp,
+  });
+
+  @override
+  State<_CardOtpPaymentSheet> createState() => _CardOtpPaymentSheetState();
+}
+
+class _CardOtpPaymentSheetState extends State<_CardOtpPaymentSheet> {
+  final _otpCtrl = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirm() async {
+    if (_busy || _otpCtrl.text.trim().length != 6) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final err = await widget.onVerifyOtp(_otpCtrl.text.trim());
+    if (!mounted) return;
+    if (err == null) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = context.tr('otp_invalid_err');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(context.tr('dep_otp_sheet_title'), style: AppText.title2),
+            const SizedBox(height: 6),
+            Text(
+              '${widget.cardLabel} • ${widget.amountFormatted}',
+              style: AppText.footnote,
+            ),
+            if (widget.challenge.demoCode != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${context.tr('demo_otp_banner')} ${widget.challenge.demoCode}',
+                  style: AppText.caption1.copyWith(color: AppColors.heading),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            FinEaseInput(
+              label: context.tr('otp_code'),
+              hint: '000000',
+              controller: _otpCtrl,
+              keyboardType: TextInputType.number,
+              errorText: _error,
+              onChanged: (_) => setState(() => _error = null),
+            ),
+            const SizedBox(height: 16),
+            PrimaryButton(
+              label: context.tr('confirm_authorize'),
+              loading: _busy,
+              onPressed: _otpCtrl.text.trim().length == 6 ? _confirm : null,
             ),
           ],
         ),
@@ -402,7 +880,12 @@ class _MethodTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title, style: AppText.subheadingSemibold),
-                  Text(subtitle, style: AppText.caption1),
+                  Text(
+                    subtitle,
+                    style: AppText.caption1,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),
@@ -427,22 +910,31 @@ class _CopyRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: AppText.footnote),
-          InkWell(
-            onTap: () {
-              Clipboard.setData(ClipboardData(text: value));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('$label copied')),
-              );
-            },
-            child: Row(
-              children: [
-                Text(value, style: AppText.footnoteSemibold),
-                const SizedBox(width: 6),
-                const Icon(Icons.copy, size: 14, color: AppColors.primary),
-              ],
+          Expanded(child: Text(label, style: AppText.footnote)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: InkWell(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: value));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('$label copied')),
+                );
+              },
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      value,
+                      style: AppText.footnoteSemibold,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.copy, size: 14, color: AppColors.primary),
+                ],
+              ),
             ),
           ),
         ],
