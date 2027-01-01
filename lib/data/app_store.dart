@@ -9,20 +9,31 @@ import 'package:uuid/uuid.dart';
 import '../core/money/money.dart';
 import '../core/security/password_hasher.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/kyc_service.dart';
+import '../services/media_picker_service.dart';
 import '../services/otp_service.dart';
 import '../services/secret_storage.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
 import 'state_migration.dart';
 
-export 'models.dart' show AppNotification, PinVerifyResult, ScheduledDeposit;
+export 'models.dart'
+    show
+        AppNotification,
+        KycDocumentType,
+        KycStatus,
+        KycSubmission,
+        PinVerifyResult,
+        ScheduledDeposit;
+export '../services/media_picker_service.dart'
+    show MediaPickerService, MediaSource, PickedMedia;
 export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
 
 /// Central state store for FinEase.
 ///
 /// - Stores all money in integer minor units (centimes).
-/// - Isolates balances, transactions, cards, contacts, scheduled deposits, and
-///   notifications per user (`_vaultsByUserId[user.id]`).
+/// - Isolates balances, transactions, cards, contacts, scheduled deposits, KYC
+///   submissions, and notifications per user (`_vaultsByUserId[user.id]`).
 /// - Delegates balance-changing operations to [WalletLedgerService] (backed by
 ///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
 /// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
@@ -40,6 +51,8 @@ class AppStore extends ChangeNotifier {
   final SecretStorage _secrets;
   final OtpService _otpService;
   final BiometricAuthService _biometrics;
+  final KycService _kycService;
+  final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
   AppStore({
@@ -47,16 +60,21 @@ class AppStore extends ChangeNotifier {
     SecretStorage? secrets,
     OtpService? otpService,
     BiometricAuthService? biometrics,
+    KycService? kycService,
+    MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
         _secrets = secrets ?? SecureSecretStorage(),
         _otpService = otpService ?? MockOtpService(now: now),
         _biometrics = biometrics ?? const MockBiometricAuthService(),
+        _kycService = kycService ?? MockKycService(now: now),
+        mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
   bool get isDemoLedger => _ledger.isDemo;
   bool get isDemoOtp => _otpService.isDemo;
   bool get isDemoBiometrics => _biometrics.isDemo;
+  bool get isDemoKyc => _kycService.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -894,6 +912,98 @@ class AppStore extends ChangeNotifier {
     final ok = await _biometrics.authenticate(reason: reason);
     if (ok) recordUserActivity();
     return ok;
+  }
+
+  // ---- KYC Verification (per-user isolated, behind KycService) ----
+
+  KycStatus get kycStatus => user?.kycStatus ?? KycStatus.notSubmitted;
+
+  KycSubmission? get kycSubmission => _activeVault?.kycSubmission;
+
+  /// Submits ID document photo(s) and selfie for the active user, setting status to pending.
+  Future<KycSubmission?> submitKyc({
+    required KycDocumentType documentType,
+    required String idFrontPath,
+    String? idBackPath,
+    required String selfiePath,
+    String? documentRef,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return null;
+
+    final submission = await _kycService.submit(
+      userId: u.id,
+      documentType: documentType,
+      idFrontPath: idFrontPath,
+      idBackPath: idBackPath,
+      selfiePath: selfiePath,
+      documentRef: documentRef,
+    );
+
+    vault.kycSubmission = submission;
+    _replaceActiveUser(u.copyWith(kycStatus: KycStatus.pending));
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'KYC submitted',
+        body: 'Your identity documents are pending review (Demo).',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return submission;
+  }
+
+  /// Demo reviewer action: approves or rejects the active user's pending KYC submission.
+  Future<KycSubmission?> reviewKycDemo({
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    final current = vault?.kycSubmission;
+    if (u == null || vault == null || current == null) return null;
+    if (current.userId != u.id) {
+      throw StateError('Unauthorized: KYC submission belongs to another user.');
+    }
+
+    final reviewed = await _kycService.reviewDemo(
+      submission: current,
+      approve: approve,
+      rejectionReason: rejectionReason,
+    );
+    vault.kycSubmission = reviewed;
+    _replaceActiveUser(u.copyWith(kycStatus: reviewed.status));
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: approve ? 'Identity verified' : 'Verification rejected',
+        body: approve
+            ? 'Your KYC verification has been approved (Demo).'
+            : (reviewed.rejectionReason ??
+                'Your KYC documents were rejected. Please resubmit.'),
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return reviewed;
+  }
+
+  /// Resets a rejected KYC state so the user can submit fresh documents.
+  Future<void> resetKycForResubmission() async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return;
+    if (u.kycStatus == KycStatus.verified) return;
+    vault.kycSubmission = null;
+    _replaceActiveUser(u.copyWith(kycStatus: KycStatus.notSubmitted));
+    await _persist();
+    notifyListeners();
   }
 
   @override

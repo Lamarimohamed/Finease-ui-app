@@ -11,6 +11,7 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../home/home_screen.dart';
+import '../kyc/kyc_screen.dart';
 
 /// Profile screen faithfully matching Figma `Profile Screen` (`188:12566`),
 /// now with interactive English / Arabic language switching.
@@ -121,6 +122,14 @@ class ProfileScreen extends StatelessWidget {
                   onTap: () => _showHistorySheet(context, store),
                 ),
                 _MenuItem(
+                  icon: Icons.verified_user_outlined,
+                  title: context.tr('kyc_title'),
+                  subtitle: _kycStatusLabel(context, store.kycStatus),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const KycScreen()),
+                  ),
+                ),
+                _MenuItem(
                   icon: Icons.description_outlined,
                   title: context.tr('documents'),
                   onTap: () => _showInfoDialog(
@@ -198,6 +207,19 @@ class ProfileScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _kycStatusLabel(BuildContext context, KycStatus status) {
+    switch (status) {
+      case KycStatus.verified:
+        return context.tr('kyc_status_verified');
+      case KycStatus.pending:
+        return context.tr('kyc_status_pending');
+      case KycStatus.rejected:
+        return context.tr('kyc_status_rejected');
+      case KycStatus.notSubmitted:
+        return context.tr('kyc_status_not_submitted');
+    }
   }
 
   void _showLanguageSheet(BuildContext context, AppStore store) {

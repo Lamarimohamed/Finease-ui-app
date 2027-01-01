@@ -431,6 +431,9 @@ class UserProfile {
   final String accountNumber;
   final bool identityVerified;
 
+  /// KYC verification lifecycle status.
+  final KycStatus kycStatus;
+
   /// True after migrating from v1 (plaintext passcode deleted) until the user sets a new PIN.
   final bool requiresPinReset;
 
@@ -454,10 +457,12 @@ class UserProfile {
     this.accountType = 'personal',
     required this.accountNumber,
     this.identityVerified = false,
+    KycStatus? kycStatus,
     this.requiresPinReset = false,
     this.failedPinAttempts = 0,
     this.pinLockedUntil,
-  });
+  }) : kycStatus = kycStatus ??
+            (identityVerified ? KycStatus.verified : KycStatus.notSubmitted);
 
   String get fullName {
     final n = '$firstName $lastName'.trim();
@@ -476,30 +481,37 @@ class UserProfile {
     String? postalCode,
     String? accountType,
     bool? identityVerified,
+    KycStatus? kycStatus,
     bool? requiresPinReset,
     int? failedPinAttempts,
     DateTime? pinLockedUntil,
     bool clearPinLock = false,
-  }) =>
-      UserProfile(
-        id: id,
-        email: email ?? this.email,
-        firstName: firstName ?? this.firstName,
-        lastName: lastName ?? this.lastName,
-        phone: phone ?? this.phone,
-        country: country ?? this.country,
-        dateOfBirth: dateOfBirth ?? this.dateOfBirth,
-        address: address ?? this.address,
-        city: city ?? this.city,
-        postalCode: postalCode ?? this.postalCode,
-        accountType: accountType ?? this.accountType,
-        accountNumber: accountNumber,
-        identityVerified: identityVerified ?? this.identityVerified,
-        requiresPinReset: requiresPinReset ?? this.requiresPinReset,
-        failedPinAttempts: failedPinAttempts ?? this.failedPinAttempts,
-        pinLockedUntil:
-            clearPinLock ? null : (pinLockedUntil ?? this.pinLockedUntil),
-      );
+  }) {
+    final nextKyc = kycStatus ?? this.kycStatus;
+    final nextVerified = kycStatus != null
+        ? kycStatus == KycStatus.verified
+        : (identityVerified ?? this.identityVerified);
+    return UserProfile(
+      id: id,
+      email: email ?? this.email,
+      firstName: firstName ?? this.firstName,
+      lastName: lastName ?? this.lastName,
+      phone: phone ?? this.phone,
+      country: country ?? this.country,
+      dateOfBirth: dateOfBirth ?? this.dateOfBirth,
+      address: address ?? this.address,
+      city: city ?? this.city,
+      postalCode: postalCode ?? this.postalCode,
+      accountType: accountType ?? this.accountType,
+      accountNumber: accountNumber,
+      identityVerified: nextVerified,
+      kycStatus: nextKyc,
+      requiresPinReset: requiresPinReset ?? this.requiresPinReset,
+      failedPinAttempts: failedPinAttempts ?? this.failedPinAttempts,
+      pinLockedUntil:
+          clearPinLock ? null : (pinLockedUntil ?? this.pinLockedUntil),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -515,30 +527,136 @@ class UserProfile {
         'accountType': accountType,
         'accountNumber': accountNumber,
         'identityVerified': identityVerified,
+        'kycStatus': kycStatus.name,
         'requiresPinReset': requiresPinReset,
         'failedPinAttempts': failedPinAttempts,
         'pinLockedUntil': pinLockedUntil?.toIso8601String(),
       };
 
-  factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
+  factory UserProfile.fromJson(Map<String, dynamic> j) {
+    final verified = (j['identityVerified'] as bool?) ?? false;
+    final rawKyc = j['kycStatus'] as String?;
+    final parsedKyc = rawKyc != null
+        ? KycStatus.values.firstWhere(
+            (e) => e.name == rawKyc,
+            orElse: () =>
+                verified ? KycStatus.verified : KycStatus.notSubmitted,
+          )
+        : (verified ? KycStatus.verified : KycStatus.notSubmitted);
+    return UserProfile(
+      id: j['id'] as String,
+      email: j['email'] as String,
+      firstName: (j['firstName'] as String?) ?? '',
+      lastName: (j['lastName'] as String?) ?? '',
+      phone: (j['phone'] as String?) ?? '',
+      country: (j['country'] as String?) ?? '',
+      dateOfBirth: j['dateOfBirth'] as String?,
+      address: j['address'] as String?,
+      city: j['city'] as String?,
+      postalCode: j['postalCode'] as String?,
+      accountType: (j['accountType'] as String?) ?? 'personal',
+      accountNumber: j['accountNumber'] as String,
+      identityVerified: parsedKyc == KycStatus.verified,
+      kycStatus: parsedKyc,
+      requiresPinReset: (j['requiresPinReset'] as bool?) ?? false,
+      failedPinAttempts: (j['failedPinAttempts'] as num?)?.toInt() ?? 0,
+      pinLockedUntil: j['pinLockedUntil'] != null
+          ? DateTime.tryParse(j['pinLockedUntil'] as String)
+          : null,
+    );
+  }
+}
+
+/// KYC verification lifecycle states.
+enum KycStatus { notSubmitted, pending, verified, rejected }
+
+/// Supported Algerian / international identity document types for KYC.
+enum KycDocumentType { nationalId, passport, driverLicense }
+
+/// Per-user KYC submission record (ID document photos + selfie + review state).
+class KycSubmission {
+  final String id;
+  final String userId;
+  final KycDocumentType documentType;
+  final String? documentRef; // Masked last 4 characters only
+  final String idFrontPath;
+  final String? idBackPath;
+  final String selfiePath;
+  final KycStatus status;
+  final DateTime submittedAt;
+  final DateTime? reviewedAt;
+  final String? rejectionReason;
+
+  const KycSubmission({
+    required this.id,
+    required this.userId,
+    required this.documentType,
+    this.documentRef,
+    required this.idFrontPath,
+    this.idBackPath,
+    required this.selfiePath,
+    required this.status,
+    required this.submittedAt,
+    this.reviewedAt,
+    this.rejectionReason,
+  });
+
+  KycSubmission copyWith({
+    KycStatus? status,
+    DateTime? reviewedAt,
+    String? rejectionReason,
+    bool clearRejectionReason = false,
+  }) =>
+      KycSubmission(
+        id: id,
+        userId: userId,
+        documentType: documentType,
+        documentRef: documentRef,
+        idFrontPath: idFrontPath,
+        idBackPath: idBackPath,
+        selfiePath: selfiePath,
+        status: status ?? this.status,
+        submittedAt: submittedAt,
+        reviewedAt: reviewedAt ?? this.reviewedAt,
+        rejectionReason: clearRejectionReason
+            ? null
+            : (rejectionReason ?? this.rejectionReason),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'documentType': documentType.name,
+        'documentRef': documentRef,
+        'idFrontPath': idFrontPath,
+        'idBackPath': idBackPath,
+        'selfiePath': selfiePath,
+        'status': status.name,
+        'submittedAt': submittedAt.toIso8601String(),
+        'reviewedAt': reviewedAt?.toIso8601String(),
+        'rejectionReason': rejectionReason,
+      };
+
+  factory KycSubmission.fromJson(Map<String, dynamic> j) => KycSubmission(
         id: j['id'] as String,
-        email: j['email'] as String,
-        firstName: (j['firstName'] as String?) ?? '',
-        lastName: (j['lastName'] as String?) ?? '',
-        phone: (j['phone'] as String?) ?? '',
-        country: (j['country'] as String?) ?? '',
-        dateOfBirth: j['dateOfBirth'] as String?,
-        address: j['address'] as String?,
-        city: j['city'] as String?,
-        postalCode: j['postalCode'] as String?,
-        accountType: (j['accountType'] as String?) ?? 'personal',
-        accountNumber: j['accountNumber'] as String,
-        identityVerified: (j['identityVerified'] as bool?) ?? false,
-        requiresPinReset: (j['requiresPinReset'] as bool?) ?? false,
-        failedPinAttempts: (j['failedPinAttempts'] as num?)?.toInt() ?? 0,
-        pinLockedUntil: j['pinLockedUntil'] != null
-            ? DateTime.tryParse(j['pinLockedUntil'] as String)
+        userId: j['userId'] as String,
+        documentType: KycDocumentType.values.firstWhere(
+          (e) => e.name == j['documentType'],
+          orElse: () => KycDocumentType.nationalId,
+        ),
+        documentRef: j['documentRef'] as String?,
+        idFrontPath: j['idFrontPath'] as String,
+        idBackPath: j['idBackPath'] as String?,
+        selfiePath: j['selfiePath'] as String,
+        status: KycStatus.values.firstWhere(
+          (e) => e.name == j['status'],
+          orElse: () => KycStatus.pending,
+        ),
+        submittedAt: DateTime.parse(j['submittedAt'] as String),
+        reviewedAt: j['reviewedAt'] != null
+            ? DateTime.tryParse(j['reviewedAt'] as String)
             : null,
+        rejectionReason: j['rejectionReason'] as String?,
       );
 }
 
@@ -563,7 +681,7 @@ class PinVerifyResult {
 ///
 /// Every registered user has their own [UserVault] keyed by `userId`, ensuring
 /// one user can never read or mutate another user's balances, cards, contacts,
-/// transactions, or notifications.
+/// transactions, KYC submission, or notifications.
 class UserVault {
   String selectedCurrency;
   Map<String, int> balancesCentimes;
@@ -572,6 +690,7 @@ class UserVault {
   List<Contact> contacts;
   List<ScheduledDeposit> scheduledDeposits;
   List<AppNotification> notifications;
+  KycSubmission? kycSubmission;
 
   /// Maps processed `idempotencyKey` -> resulting transaction ID.
   Map<String, String> idempotencyRegistry;
@@ -584,6 +703,7 @@ class UserVault {
     List<Contact>? contacts,
     List<ScheduledDeposit>? scheduledDeposits,
     List<AppNotification>? notifications,
+    this.kycSubmission,
     Map<String, String>? idempotencyRegistry,
   })  : balancesCentimes = balancesCentimes ??
             {for (final c in Currency.all) c.code: 0},
@@ -602,6 +722,7 @@ class UserVault {
         contacts: List<Contact>.from(contacts),
         scheduledDeposits: List<ScheduledDeposit>.from(scheduledDeposits),
         notifications: List<AppNotification>.from(notifications),
+        kycSubmission: kycSubmission,
         idempotencyRegistry: Map<String, String>.from(idempotencyRegistry),
       );
 
@@ -613,6 +734,7 @@ class UserVault {
         'contacts': contacts.map((c) => c.toJson()).toList(),
         'scheduledDeposits': scheduledDeposits.map((d) => d.toJson()).toList(),
         'notifications': notifications.map((n) => n.toJson()).toList(),
+        'kycSubmission': kycSubmission?.toJson(),
         'idempotencyRegistry': idempotencyRegistry,
       };
 
@@ -635,6 +757,9 @@ class UserVault {
         notifications: (j['notifications'] as List? ?? [])
             .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
             .toList(),
+        kycSubmission: j['kycSubmission'] != null
+            ? KycSubmission.fromJson(j['kycSubmission'] as Map<String, dynamic>)
+            : null,
         idempotencyRegistry:
             (j['idempotencyRegistry'] as Map<String, dynamic>? ?? {})
                 .map((k, v) => MapEntry(k, v as String)),
