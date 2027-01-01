@@ -17,6 +17,8 @@ import '../cards/order_physical_card_screen.dart';
 import '../exchange/exchange_screen.dart';
 import '../topup/topup_screen.dart';
 import '../transfer/transfer_form_screen.dart';
+import '../wallet/transaction_history_screen.dart';
+import '../wallet/transaction_receipt_sheet.dart';
 
 /// Home screen faithfully implementing Figma `Home screen 1` (`250:14860`)
 /// and `Home screen after transaction` (`151:6371`).
@@ -96,7 +98,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       children: [
                         IconButton(
-                          onPressed: () => _showSearchSheet(context, store),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const TransactionHistoryScreen(),
+                            ),
+                          ),
                           icon: SvgPicture.asset(
                             'assets/figma/common/ic_search.svg',
                             width: 24,
@@ -176,12 +182,38 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      _formatBalance(store.currentBalanceCentimes, currency),
+                      store.balanceHidden
+                          ? '••••••'
+                          : _formatBalance(
+                              store.currentBalanceCentimes,
+                              currency,
+                            ),
                       style: AppText.display,
                     ),
                     const SizedBox(height: 6),
-                    Text(context.tr('balance'),
-                        style: AppText.subheadingSemibold),
+                    GestureDetector(
+                      onTap: store.toggleBalanceHidden,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            context.tr('balance'),
+                            style: AppText.subheadingSemibold,
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            store.balanceHidden
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                            color: AppColors.body,
+                            semanticLabel: store.balanceHidden
+                                ? context.tr('show_balance')
+                                : context.tr('hide_balance'),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 22),
 
                     // Small Actions Row: Add, Transfer, Send, Exchange
@@ -272,9 +304,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             style: AppText.footnoteSemibold),
                         if (txs.isNotEmpty)
                           GestureDetector(
-                            onTap: () => _showAllTransactionsSheet(
-                              context,
-                              store.allTransactionsSorted,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const TransactionHistoryScreen(),
+                              ),
                             ),
                             child: Text(
                               context.tr('see_all'),
@@ -725,7 +758,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: Text('${c.localizedName(isAr)} (${c.code})',
                             style: AppText.subheadingSemibold),
                         subtitle: Text(
-                          '${context.tr('balance')}: ${_formatBalance(bal, c)}',
+                          '${context.tr('balance')}: ${store.balanceHidden ? '••••••' : _formatBalance(bal, c)}',
                           style: AppText.footnote,
                         ),
                         trailing: selected
@@ -885,102 +918,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
-  void _showSearchSheet(BuildContext context, AppStore store) {
-    String query = '';
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final filtered = store.allTransactionsSorted.where((t) {
-            if (query.trim().isEmpty) return true;
-            final q = query.toLowerCase();
-            return t.title.toLowerCase().contains(q) ||
-                t.subtitle.toLowerCase().contains(q) ||
-                t.currency.toLowerCase().contains(q);
-          }).toList();
-
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.75,
-            maxChildSize: 0.92,
-            builder: (_, scrollCtrl) => Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Column(
-                children: [
-                  FinEaseInput(
-                    label: 'Search transactions',
-                    hint: 'Merchant, contact, currency...',
-                    prefix: const Icon(Icons.search, size: 20),
-                    onChanged: (v) => setModalState(() => query = v),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: filtered.isEmpty
-                        ? const Center(
-                            child: Text('No matching transactions',
-                                style: AppText.footnote),
-                          )
-                        : ListView.separated(
-                            controller: scrollCtrl,
-                            itemCount: filtered.length,
-                            separatorBuilder: (_, _) => const Divider(),
-                            itemBuilder: (_, i) => TransactionTile(
-                              tx: filtered[i],
-                              onTap: () => showTransactionDetailSheet(
-                                context,
-                                filtered[i],
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  void _showAllTransactionsSheet(
-    BuildContext context,
-    List<AppTransaction> txs,
-  ) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.78,
-        maxChildSize: 0.94,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 18, 16, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('All transactions', style: AppText.title2),
-              ),
-            ),
-            Expanded(
-              child: ListView.separated(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: txs.length,
-                separatorBuilder: (_, _) => const Divider(),
-                itemBuilder: (_, i) => TransactionTile(
-                  tx: txs[i],
-                  onTap: () => showTransactionDetailSheet(context, txs[i]),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _QuickAction extends StatelessWidget {
@@ -1103,66 +1040,7 @@ class TransactionTile extends StatelessWidget {
 }
 
 void showTransactionDetailSheet(BuildContext context, AppTransaction tx) {
-  final cur = Currency.byCode(tx.currency);
-  final formatted = Money.format(tx.amountCentimes, cur, signed: true);
-
-  showModalBottomSheet(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Text(
-                formatted,
-                style: AppText.display.copyWith(
-                  color: tx.isIncome ? AppColors.primary : AppColors.heading,
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Center(child: Text(tx.title, style: AppText.heading)),
-            const SizedBox(height: 18),
-            _DetailRow('Status', tx.status.toUpperCase()),
-            _DetailRow('Type', tx.subtitle),
-            _DetailRow('Category', tx.category.name),
-            _DetailRow('Date', DateFormat('MMM d, yyyy • HH:mm').format(tx.date)),
-            if (tx.note != null && tx.note!.isNotEmpty)
-              _DetailRow('Note', tx.note!),
-            _DetailRow('Reference', tx.id.substring(0, tx.id.length.clamp(0, 12))),
-            const SizedBox(height: 14),
-            PrimaryButton(
-              label: context.tr('done'),
-              onPressed: () => Navigator.of(ctx).pop(),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _DetailRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DetailRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: AppText.footnote),
-          Text(value, style: AppText.footnoteSemibold),
-        ],
-      ),
-    );
-  }
+  showTransactionReceiptSheet(context, tx);
 }
 
 class _ScheduleDepositSheet extends StatefulWidget {

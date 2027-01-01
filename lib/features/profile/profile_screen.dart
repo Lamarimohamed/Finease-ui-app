@@ -10,8 +10,8 @@ import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
-import '../home/home_screen.dart';
 import '../kyc/kyc_screen.dart';
+import '../wallet/transaction_history_screen.dart';
 
 /// Profile screen faithfully matching Figma `Profile Screen` (`188:12566`),
 /// now with interactive English / Arabic language switching.
@@ -119,7 +119,11 @@ class ProfileScreen extends StatelessWidget {
                   icon: Icons.receipt_long_outlined,
                   title: context.tr('tx_history'),
                   subtitle: '${store.transactions.length}',
-                  onTap: () => _showHistorySheet(context, store),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const TransactionHistoryScreen(),
+                    ),
+                  ),
                 ),
                 _MenuItem(
                   icon: Icons.verified_user_outlined,
@@ -314,46 +318,6 @@ class ProfileScreen extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  void _showHistorySheet(BuildContext context, AppStore store) {
-    final txs = store.allTransactionsSorted;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.78,
-        maxChildSize: 0.94,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 18, 16, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Transactions history', style: AppText.title2),
-              ),
-            ),
-            Expanded(
-              child: txs.isEmpty
-                  ? const Center(
-                      child: Text('No transactions yet', style: AppText.footnote),
-                    )
-                  : ListView.separated(
-                      controller: scrollCtrl,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: txs.length,
-                      separatorBuilder: (_, _) => const Divider(),
-                      itemBuilder: (_, i) => TransactionTile(
-                        tx: txs[i],
-                        onTap: () => showTransactionDetailSheet(context, txs[i]),
-                      ),
-                    ),
-            ),
-          ],
         ),
       ),
     );

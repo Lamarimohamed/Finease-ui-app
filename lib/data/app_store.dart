@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/money/money.dart';
 import '../core/security/password_hasher.dart';
+import '../features/wallet/transaction_filter.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
@@ -17,6 +18,8 @@ import '../services/wallet_ledger_service.dart';
 import 'models.dart';
 import 'state_migration.dart';
 
+export '../features/wallet/transaction_filter.dart'
+    show TransactionFilter, TxDateRangeFilter, TxDirectionFilter;
 export 'models.dart'
     show
         AppNotification,
@@ -90,6 +93,7 @@ class AppStore extends ChangeNotifier {
 
   bool notificationsEnabled = true;
   bool biometricsEnabled = false;
+  bool balanceHidden = false;
   int autoLogoutMinutes = defaultAutoLogoutMinutes; // 0 = disabled
   bool sessionTimedOut = false;
 
@@ -419,6 +423,7 @@ class AppStore extends ChangeNotifier {
       'vaultsByUserId': _vaultsByUserId.map((k, v) => MapEntry(k, v.toJson())),
       'notificationsEnabled': notificationsEnabled,
       'biometricsEnabled': biometricsEnabled,
+      'balanceHidden': balanceHidden,
       'autoLogoutMinutes': autoLogoutMinutes,
     };
     await prefs.setString(StateMigration.v2StorageKey, jsonEncode(data));
@@ -455,6 +460,7 @@ class AppStore extends ChangeNotifier {
 
     notificationsEnabled = (j['notificationsEnabled'] as bool?) ?? true;
     biometricsEnabled = (j['biometricsEnabled'] as bool?) ?? false;
+    balanceHidden = (j['balanceHidden'] as bool?) ?? false;
     autoLogoutMinutes =
         (j['autoLogoutMinutes'] as num?)?.toInt() ?? defaultAutoLogoutMinutes;
     if (isAuthenticated) {
@@ -463,6 +469,19 @@ class AppStore extends ChangeNotifier {
   }
 
   // ---- Navigation & session ----
+
+  Future<void> toggleBalanceHidden() => setBalanceHidden(!balanceHidden);
+
+  Future<void> setBalanceHidden(bool hidden) async {
+    if (balanceHidden == hidden) return;
+    balanceHidden = hidden;
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Filters the active user's transactions using [filter] and the store clock.
+  List<AppTransaction> filterTransactions(TransactionFilter filter) =>
+      filter.apply(transactions, now: _now());
 
   void setTab(int index) {
     if (currentTab == index) return;
