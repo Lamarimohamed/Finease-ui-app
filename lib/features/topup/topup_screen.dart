@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -17,6 +19,8 @@ class TopUpScreen extends StatefulWidget {
 }
 
 class _TopUpScreenState extends State<TopUpScreen> {
+  static const _uuid = Uuid();
+
   final _amountCtrl = TextEditingController(text: '250');
   final _cardNumCtrl = TextEditingController(text: '4242 4242 4242 4242');
   final _expiryCtrl = TextEditingController(text: '09/28');
@@ -24,6 +28,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
   int _methodIndex = 0; // 0: card, 1: open banking, 2: manual transfer
   String _selectedBank = 'Chase Bank';
   bool _processing = false;
+  String _idempotencyKey = _uuid.v4();
 
   static const _quickAmounts = [50, 100, 250, 500];
   static const _banks = [
@@ -43,29 +48,38 @@ class _TopUpScreenState extends State<TopUpScreen> {
     super.dispose();
   }
 
-  double get _amount =>
-      double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? 0;
+  int get _amountCentimes => Money.parseToCentimes(_amountCtrl.text) ?? 0;
 
   Future<void> _submit() async {
-    if (_amount <= 0) return;
+    final amountCentimes = _amountCentimes;
+    if (_processing || amountCentimes <= 0) return;
     setState(() => _processing = true);
-    await Future.delayed(const Duration(milliseconds: 550));
+    await Future.delayed(const Duration(milliseconds: 350));
     if (!mounted) return;
 
     final store = context.read<AppStore>();
+    final digitsOnly = _cardNumCtrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final safeLast4 = digitsOnly.length >= 4
+        ? digitsOnly.substring(digitsOnly.length - 4)
+        : digitsOnly.padLeft(4, '0');
     final methodLabel = _methodIndex == 0
-        ? 'Visa •••• ${_cardNumCtrl.text.replaceAll(' ', '').padLeft(4, '0').substring(_cardNumCtrl.text.replaceAll(' ', '').padLeft(4, '0').length - 4)}'
+        ? 'Demo Card •••• $safeLast4'
         : _methodIndex == 1
             ? 'Open banking • $_selectedBank'
             : 'Manual bank transfer';
 
-    await store.topUp(
-      amount: _amount,
+    final res = await store.topUp(
+      amountCentimes: amountCentimes,
       currency: store.selectedCurrency,
       methodLabel: methodLabel,
+      idempotencyKey: _idempotencyKey,
     );
     if (!mounted) return;
-    setState(() => _processing = false);
+    setState(() {
+      _processing = false;
+      if (res.success) _idempotencyKey = _uuid.v4();
+    });
+    if (!res.success) return;
 
     await showDialog(
       context: context,
@@ -93,7 +107,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
             Text(context.tr('tx_processed'), style: AppText.title2),
             const SizedBox(height: 6),
             Text(
-              '+${store.currencyObj.symbol}${_amount.toStringAsFixed(2)}',
+              Money.format(amountCentimes, store.currencyObj, signed: true),
               style: AppText.heading.copyWith(color: AppColors.primary),
               textAlign: TextAlign.center,
             ),
@@ -181,7 +195,7 @@ class _TopUpScreenState extends State<TopUpScreen> {
                           Wrap(
                             spacing: 8,
                             children: _quickAmounts.map((q) {
-                              final selected = _amount == q;
+                              final selected = _amountCentimes == q * 100;
                               return ChoiceChip(
                                 label: Text('${cur.symbol}$q'),
                                 selected: selected,
@@ -326,9 +340,9 @@ class _TopUpScreenState extends State<TopUpScreen> {
               child: PrimaryButton(
                 label: _methodIndex == 2
                     ? 'Simulate incoming deposit'
-                    : 'Add ${cur.symbol}${_amount.toStringAsFixed(2)}',
+                    : '${context.tr('add')} ${Money.format(_amountCentimes, cur)}',
                 loading: _processing,
-                onPressed: _amount > 0 ? _submit : null,
+                onPressed: _amountCentimes > 0 ? _submit : null,
               ),
             ),
           ],

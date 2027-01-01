@@ -179,6 +179,14 @@ class AppL10n {
       'select_language': 'Select language',
       'lang_en': 'English (US)',
       'lang_ar': 'العربية (Arabic)',
+      'enter_pin': 'Enter PIN',
+      'enter_pin_sub': 'Enter your transaction PIN to continue',
+      'set_new_pin': 'Set new PIN',
+      'set_new_pin_sub': 'For your security, please set a new PIN after updating the app',
+      'incorrect_pin': 'Incorrect PIN. Please try again.',
+      'card_token_ref': 'Card token',
+      'card_no_pan_note': 'Demo mode: Full card numbers and CVV are never stored on device.',
+      'demo_ledger_note': 'Demo local ledger — no real money moves.',
     },
     'ar': {
       // Splash & Onboarding
@@ -354,6 +362,14 @@ class AppL10n {
       'select_language': 'اختر اللغة',
       'lang_en': 'English (US)',
       'lang_ar': 'العربية',
+      'enter_pin': 'أدخل رمز PIN',
+      'enter_pin_sub': 'أدخل رمز المعاملات للمتابعة',
+      'set_new_pin': 'تعيين رمز PIN جديد',
+      'set_new_pin_sub': 'لحماية حسابك، يرجى تعيين رمز PIN جديد بعد تحديث التطبيق',
+      'incorrect_pin': 'رمز PIN غير صحيح. حاول مرة أخرى.',
+      'card_token_ref': 'رمز البطاقة',
+      'card_no_pan_note': 'وضع تجريبي: لا يتم تخزين أرقام البطاقات الكاملة أو CVV على الجهاز.',
+      'demo_ledger_note': 'دفتر حسابات محلي تجريبي — لا توجد معاملات مالية حقيقية.',
     },
   };
 

@@ -489,10 +489,22 @@ class FinEaseCardWidget extends StatelessWidget {
                           color: Colors.white,
                         ),
                       ),
-                      SvgPicture.asset(
-                        'assets/figma/common/visa_logo.svg',
-                        width: 13,
-                        height: 4.5,
+                      const SizedBox(width: 2),
+                      const Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Text(
+                            'Finease',
+                            style: TextStyle(
+                              fontFamily: 'Satoshi',
+                              fontSize: 4.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -500,7 +512,7 @@ class FinEaseCardWidget extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '•••• ${card.last4}',
+                        '•••• ${card.safeLast4}',
                         style: const TextStyle(
                           fontFamily: 'Satoshi',
                           fontSize: 5,
@@ -598,10 +610,23 @@ class FinEaseCardWidget extends StatelessWidget {
                           ),
                         ],
                       ),
-                      SvgPicture.asset(
-                        'assets/figma/common/visa_logo.svg',
+                      const SizedBox(
                         width: 52,
                         height: 17,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            'Finease',
+                            style: TextStyle(
+                              fontFamily: 'Satoshi',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -609,7 +634,7 @@ class FinEaseCardWidget extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        revealDetails ? card.formattedNumber : card.maskedNumber,
+                        card.maskedNumber,
                         style: const TextStyle(
                           fontFamily: 'Satoshi',
                           fontSize: 17,
@@ -650,31 +675,6 @@ class FinEaseCardWidget extends StatelessWidget {
                           ),
                           Row(
                             children: [
-                              if (revealDetails) ...[
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    const Text(
-                                      'CVV',
-                                      style: TextStyle(
-                                        fontFamily: 'GeneralSans',
-                                        fontSize: 8,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                    Text(
-                                      card.cvv,
-                                      style: const TextStyle(
-                                        fontFamily: 'Satoshi',
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 16),
-                              ],
                               const Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -903,20 +903,31 @@ class _NavTab extends StatelessWidget {
   }
 }
 
-/// Interactive 4-digit passcode verification modal (matches Figma passcode screens).
+/// Interactive PIN verification modal (never displays or logs the stored PIN).
+///
+/// When [requiresPinReset] is true (e.g. after v1->v2 migration wiped legacy
+/// plaintext passcodes), prompts the user to choose a new PIN via [onSetNewPin].
 Future<bool> showPasscodeVerificationSheet(
   BuildContext context, {
-  required bool Function(String code) onVerify,
-  String title = 'Enter passcode',
-  String subtitle = 'Enter your 4-digit passcode to continue (demo: 1234)',
+  required Future<bool> Function(String code) onVerify,
+  Future<void> Function(String newPin)? onSetNewPin,
+  bool requiresPinReset = false,
+  String? title,
+  String? subtitle,
 }) async {
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     builder: (ctx) => _PasscodeSheet(
-      title: title,
-      subtitle: subtitle,
+      title: requiresPinReset
+          ? ctx.tr('set_new_pin')
+          : (title ?? ctx.tr('enter_pin')),
+      subtitle: requiresPinReset
+          ? ctx.tr('set_new_pin_sub')
+          : (subtitle ?? ctx.tr('enter_pin_sub')),
       onVerify: onVerify,
+      onSetNewPin: onSetNewPin,
+      requiresPinReset: requiresPinReset,
     ),
   );
   return result == true;
@@ -925,12 +936,16 @@ Future<bool> showPasscodeVerificationSheet(
 class _PasscodeSheet extends StatefulWidget {
   final String title;
   final String subtitle;
-  final bool Function(String code) onVerify;
+  final Future<bool> Function(String code) onVerify;
+  final Future<void> Function(String newPin)? onSetNewPin;
+  final bool requiresPinReset;
 
   const _PasscodeSheet({
     required this.title,
     required this.subtitle,
     required this.onVerify,
+    this.onSetNewPin,
+    this.requiresPinReset = false,
   });
 
   @override
@@ -940,19 +955,29 @@ class _PasscodeSheet extends StatefulWidget {
 class _PasscodeSheetState extends State<_PasscodeSheet> {
   String _code = '';
   String? _error;
+  bool _checking = false;
 
-  void _tapDigit(String d) {
-    if (_code.length >= 4) return;
+  Future<void> _tapDigit(String d) async {
+    if (_checking || _code.length >= 4) return;
     setState(() {
       _error = null;
       _code += d;
     });
     if (_code.length == 4) {
-      if (widget.onVerify(_code)) {
+      setState(() => _checking = true);
+      if (widget.requiresPinReset && widget.onSetNewPin != null) {
+        await widget.onSetNewPin!(_code);
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
+      final ok = await widget.onVerify(_code);
+      if (!mounted) return;
+      if (ok) {
         Navigator.of(context).pop(true);
       } else {
         setState(() {
-          _error = 'Incorrect passcode. Try again.';
+          _checking = false;
+          _error = context.tr('incorrect_pin');
           _code = '';
         });
       }
@@ -960,7 +985,7 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
   }
 
   void _backspace() {
-    if (_code.isEmpty) return;
+    if (_checking || _code.isEmpty) return;
     setState(() => _code = _code.substring(0, _code.length - 1));
   }
 

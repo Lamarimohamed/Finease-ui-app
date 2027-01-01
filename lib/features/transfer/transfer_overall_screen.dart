@@ -1,8 +1,8 @@
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -204,13 +204,13 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                       ),
                       child: Column(
                         children: Currency.all.take(4).map((c) {
-                          final bal = store.balances[c.code] ?? 0;
+                          final bal = store.balancesCentimes[c.code] ?? 0;
                           return ListTile(
                             leading: CurrencyFlag(currency: c, width: 26, height: 19),
                             title: Text(c.localizedName(isAr),
                                 style: AppText.subheadingSemibold),
                             subtitle: Text(
-                              '${c.symbol}${NumberFormat('#,##0.00').format(bal)}',
+                              Money.format(bal, c),
                               style: AppText.footnote,
                             ),
                             trailing: const Icon(Icons.chevron_right_rounded),

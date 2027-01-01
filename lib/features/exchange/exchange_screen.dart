@@ -1,8 +1,9 @@
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -13,13 +14,13 @@ import '../../shared/widgets/finease_widgets.dart';
 class ExchangeScreen extends StatefulWidget {
   final String? initialFrom;
   final String? initialTo;
-  final double? initialAmount;
+  final int? initialAmountCentimes;
 
   const ExchangeScreen({
     super.key,
     this.initialFrom,
     this.initialTo,
-    this.initialAmount,
+    this.initialAmountCentimes,
   });
 
   @override
@@ -27,9 +28,13 @@ class ExchangeScreen extends StatefulWidget {
 }
 
 class _ExchangeScreenState extends State<ExchangeScreen> {
+  static const _uuid = Uuid();
+
   late String _fromCode;
   late String _toCode;
   late final TextEditingController _amountCtrl;
+  String _idempotencyKey = _uuid.v4();
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -37,8 +42,11 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
     _fromCode = widget.initialFrom ?? 'USD';
     _toCode = widget.initialTo ?? (_fromCode == 'EUR' ? 'USD' : 'EUR');
     _amountCtrl = TextEditingController(
-      text: widget.initialAmount != null
-          ? widget.initialAmount!.toStringAsFixed(0)
+      text: widget.initialAmountCentimes != null
+          ? Money.formatEditable(
+              widget.initialAmountCentimes!,
+              trimZeroCents: true,
+            )
           : '100',
     );
   }
@@ -49,11 +57,15 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
     super.dispose();
   }
 
-  double get _fromAmount =>
-      double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? 0;
+  int get _fromCentimes => Money.parseToCentimes(_amountCtrl.text) ?? 0;
 
-  double get _rate => Currency.rate(_fromCode, _toCode);
-  double get _toAmount => _fromAmount * _rate;
+  double get _displayRate => Currency.displayRate(_fromCode, _toCode);
+
+  int get _toCentimes => Money.convertCentimes(
+        amountCentimes: _fromCentimes,
+        fromCode: _fromCode,
+        toCode: _toCode,
+      );
 
   void _swap() {
     setState(() {
@@ -64,15 +76,25 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
   }
 
   Future<void> _executeExchange(AppStore store) async {
+    if (_submitting) return;
+    final fromCentimes = _fromCentimes;
+    final toCentimes = _toCentimes;
     final fromCur = Currency.byCode(_fromCode);
     final toCur = Currency.byCode(_toCode);
-    final tx = await store.exchangeCurrency(
+
+    setState(() => _submitting = true);
+    final res = await store.exchangeCurrency(
       fromCode: _fromCode,
       toCode: _toCode,
-      fromAmount: _fromAmount,
+      fromAmountCentimes: fromCentimes,
+      idempotencyKey: _idempotencyKey,
     );
     if (!mounted) return;
-    if (tx == null) {
+    setState(() {
+      _submitting = false;
+      if (res.success) _idempotencyKey = _uuid.v4();
+    });
+    if (!res.success) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Insufficient balance in source wallet.')),
       );
@@ -102,7 +124,7 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
             Text(context.tr('exchange_complete'), style: AppText.title2),
             const SizedBox(height: 6),
             Text(
-              '${fromCur.symbol}${NumberFormat('#,##0.00').format(_fromAmount)} → ${toCur.symbol}${NumberFormat('#,##0.00').format(_toAmount)}',
+              '${Money.format(fromCentimes, fromCur)} → ${Money.format(toCentimes, toCur)}',
               style: AppText.heading.copyWith(color: AppColors.primary),
               textAlign: TextAlign.center,
             ),
@@ -125,8 +147,10 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
     final store = context.watch<AppStore>();
     final fromCur = Currency.byCode(_fromCode);
     final toCur = Currency.byCode(_toCode);
-    final available = store.balances[_fromCode] ?? 0;
-    final canExchange = _fromAmount > 0 && _fromAmount <= available;
+    final availableCentimes = store.balancesCentimes[_fromCode] ?? 0;
+    final fromCentimes = _fromCentimes;
+    final canExchange =
+        !_submitting && fromCentimes > 0 && fromCentimes <= availableCentimes;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -159,7 +183,7 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                               size: 16, color: AppColors.primary),
                           const SizedBox(width: 6),
                           Text(
-                            '1 $_fromCode = ${_rate.toStringAsFixed(4)} $_toCode',
+                            '1 $_fromCode = ${_displayRate.toStringAsFixed(4)} $_toCode',
                             style: AppText.footnoteSemibold.copyWith(
                               color: AppColors.primary,
                             ),
@@ -175,10 +199,11 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                       currency: fromCur,
                       controller: _amountCtrl,
                       helperText:
-                          '${context.tr('balance')}: ${fromCur.symbol}${NumberFormat('#,##0.00').format(available)}',
-                      isError: _fromAmount > available,
+                          '${context.tr('balance')}: ${Money.format(availableCentimes, fromCur)}',
+                      isError: fromCentimes > availableCentimes,
                       onMax: () => setState(
-                        () => _amountCtrl.text = available.toStringAsFixed(2),
+                        () => _amountCtrl.text =
+                            Money.formatEditable(availableCentimes),
                       ),
                       onPickCurrency: (code) {
                         if (code == _toCode) _toCode = _fromCode;
@@ -201,7 +226,8 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                               shape: BoxShape.circle,
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppColors.primary.withValues(alpha: 0.25),
+                                  color:
+                                      AppColors.primary.withValues(alpha: 0.25),
                                   blurRadius: 8,
                                   offset: const Offset(0, 3),
                                 ),
@@ -220,9 +246,9 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
                     _CurrencyBox(
                       label: context.tr('to'),
                       currency: toCur,
-                      readOnlyValue: NumberFormat('#,##0.00').format(_toAmount),
+                      readOnlyValue: Money.formatPlain(_toCentimes),
                       helperText:
-                          '${context.tr('balance')}: ${toCur.symbol}${NumberFormat('#,##0.00').format(store.balances[_toCode] ?? 0)}',
+                          '${context.tr('balance')}: ${Money.format(store.balancesCentimes[_toCode] ?? 0, toCur)}',
                       onPickCurrency: (code) {
                         if (code == _fromCode) _fromCode = _toCode;
                         setState(() => _toCode = code);
@@ -269,6 +295,7 @@ class _ExchangeScreenState extends State<ExchangeScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
                 label: '${context.tr('convert')} $_fromCode → $_toCode',
+                loading: _submitting,
                 onPressed: canExchange ? () => _executeExchange(store) : null,
               ),
             ),
@@ -325,7 +352,7 @@ class _CurrencyBox extends StatelessWidget {
                 GestureDetector(
                   onTap: onMax,
                   child: Text(
-                    'Use Max',
+                    context.tr('use_max'),
                     style: AppText.caption1.copyWith(color: AppColors.primary),
                   ),
                 ),

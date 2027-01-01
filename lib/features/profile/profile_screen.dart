@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -125,7 +126,7 @@ class ProfileScreen extends StatelessWidget {
                   onTap: () => _showInfoDialog(
                     context,
                     context.tr('documents'),
-                    '${DateFormat('MMMM yyyy').format(DateTime.now())} — ${store.currencyObj.symbol}${NumberFormat('#,##0.00').format(store.currentBalance)}',
+                    '${DateFormat('MMMM yyyy').format(DateTime.now())} — ${Money.format(store.currentBalanceCentimes, store.currencyObj)}',
                   ),
                 ),
               ],
@@ -246,56 +247,10 @@ class ProfileScreen extends StatelessWidget {
   }
 
   void _showPersonalDetailsSheet(BuildContext context, AppStore store) {
-    final u = store.user;
-    final firstCtrl = TextEditingController(text: u?.firstName ?? '');
-    final lastCtrl = TextEditingController(text: u?.lastName ?? '');
-    final phoneCtrl = TextEditingController(text: u?.phone ?? '');
-    final addrCtrl = TextEditingController(text: u?.address ?? '');
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            18,
-            16,
-            MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Personal details', style: AppText.title2),
-              const SizedBox(height: 14),
-              FinEaseInput(label: 'First name', controller: firstCtrl),
-              const SizedBox(height: 10),
-              FinEaseInput(label: 'Last name', controller: lastCtrl),
-              const SizedBox(height: 10),
-              FinEaseInput(label: 'Phone', controller: phoneCtrl),
-              const SizedBox(height: 10),
-              FinEaseInput(label: 'Address', controller: addrCtrl),
-              const SizedBox(height: 16),
-              PrimaryButton(
-                label: 'Save changes',
-                onPressed: () {
-                  store.updateProfile(
-                    firstName: firstCtrl.text.trim(),
-                    lastName: lastCtrl.text.trim(),
-                    phone: phoneCtrl.text.trim(),
-                    address: addrCtrl.text.trim(),
-                  );
-                  Navigator.of(ctx).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Profile updated')),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (_) => _PersonalDetailsSheet(store: store),
     );
   }
 
@@ -311,25 +266,25 @@ class ProfileScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Account details', style: AppText.title2),
+              Text(context.tr('account_details'), style: AppText.title2),
               const SizedBox(height: 14),
               _CopyTile('Beneficiary', u?.fullName ?? 'John Doe'),
               _CopyTile('Account number', accNum),
-              _CopyTile('IBAN', 'US64 FINE $accNum'),
-              const _CopyTile('SWIFT / BIC', 'FINEUS33XXX'),
+              _CopyTile('IBAN', 'DZ64 FINE $accNum'),
+              const _CopyTile('SWIFT / BIC', 'FINEDZALXXX'),
               const SizedBox(height: 10),
-              const Text('Wallet balances', style: AppText.footnoteSemibold),
+              Text(context.tr('your_wallets'), style: AppText.footnoteSemibold),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: Currency.all.map((c) {
-                  final b = store.balances[c.code] ?? 0;
+                  final b = store.balancesCentimes[c.code] ?? 0;
                   return Chip(
                     backgroundColor: AppColors.background,
                     side: const BorderSide(color: AppColors.stroke),
                     label: Text(
-                      '${c.code}: ${c.symbol}${NumberFormat('#,##0.##').format(b)}',
+                      '${c.code}: ${Money.format(b, c, compactWhole: true)}',
                       style: AppText.caption1.copyWith(color: AppColors.heading),
                     ),
                   );
@@ -559,6 +514,97 @@ class _CopyTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PersonalDetailsSheet extends StatefulWidget {
+  final AppStore store;
+  const _PersonalDetailsSheet({required this.store});
+
+  @override
+  State<_PersonalDetailsSheet> createState() => _PersonalDetailsSheetState();
+}
+
+class _PersonalDetailsSheetState extends State<_PersonalDetailsSheet> {
+  late final TextEditingController _firstCtrl;
+  late final TextEditingController _lastCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _addrCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final u = widget.store.user;
+    _firstCtrl = TextEditingController(text: u?.firstName ?? '');
+    _lastCtrl = TextEditingController(text: u?.lastName ?? '');
+    _phoneCtrl = TextEditingController(text: u?.phone ?? '');
+    _addrCtrl = TextEditingController(text: u?.address ?? '');
+  }
+
+  @override
+  void dispose() {
+    _firstCtrl.dispose();
+    _lastCtrl.dispose();
+    _phoneCtrl.dispose();
+    _addrCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          18,
+          16,
+          MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(context.tr('personal_details'), style: AppText.title2),
+            const SizedBox(height: 14),
+            FinEaseInput(
+              label: context.tr('first_name'),
+              controller: _firstCtrl,
+            ),
+            const SizedBox(height: 10),
+            FinEaseInput(
+              label: context.tr('last_name'),
+              controller: _lastCtrl,
+            ),
+            const SizedBox(height: 10),
+            FinEaseInput(
+              label: context.tr('phone_number'),
+              controller: _phoneCtrl,
+            ),
+            const SizedBox(height: 10),
+            FinEaseInput(
+              label: context.tr('home_address'),
+              controller: _addrCtrl,
+            ),
+            const SizedBox(height: 16),
+            PrimaryButton(
+              label: context.tr('save_changes'),
+              onPressed: () {
+                widget.store.updateProfile(
+                  firstName: _firstCtrl.text.trim(),
+                  lastName: _lastCtrl.text.trim(),
+                  phone: _phoneCtrl.text.trim(),
+                  address: _addrCtrl.text.trim(),
+                );
+                Navigator.of(context).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Profile updated')),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

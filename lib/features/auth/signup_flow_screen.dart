@@ -112,7 +112,7 @@ class _SignUpFlowScreenState extends State<SignUpFlowScreen> {
       ..draftLastName = _lastNameCtrl.text.trim()
       ..draftDob = _dobCtrl.text.trim()
       ..draftAddress = _addressCtrl.text.trim()
-      ..draftPasscode = _passcode.isEmpty ? '1234' : _passcode;
+      ..draftPasscode = _passcode;
     await store.completeRegistration(startWithStarterFunds: _starterFunds);
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);

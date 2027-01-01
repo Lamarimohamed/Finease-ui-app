@@ -102,9 +102,9 @@ class _OrderPhysicalCardScreenState extends State<OrderPhysicalCardScreen> {
       id: 'order_preview',
       kind: CardKind.physical,
       holder: user?.fullName ?? 'John Doe',
-      number: '4916123456789012',
+      token: 'tok_fin_preview',
+      last4: '9012',
       expiry: '06/29',
-      cvv: '000',
     );
 
     return Scaffold(

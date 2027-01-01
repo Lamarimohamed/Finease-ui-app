@@ -1,8 +1,9 @@
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -25,12 +26,16 @@ class TransferFormScreen extends StatefulWidget {
 }
 
 class _TransferFormScreenState extends State<TransferFormScreen> {
+  static const _uuid = Uuid();
+
   late int _tab; // 0: Standard transfer, 1: Own transfer
   late final TextEditingController _nameCtrl;
   late final TextEditingController _accountCtrl;
   final _amountCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
   String _ownTargetCurrency = 'EUR';
+  String _idempotencyKey = _uuid.v4();
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -50,8 +55,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     super.dispose();
   }
 
-  double get _amount =>
-      double.tryParse(_amountCtrl.text.replaceAll(',', '.')) ?? 0;
+  int get _amountCentimes => Money.parseToCentimes(_amountCtrl.text) ?? 0;
 
   void _pickContact(AppStore store) {
     showModalBottomSheet(
@@ -63,7 +67,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Select recipient', style: AppText.heading),
+              Text(context.tr('contacts'), style: AppText.heading),
               const SizedBox(height: 12),
               ...store.contacts.map((c) => ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -76,8 +80,10 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                       ),
                     ),
                     title: Text(c.name, style: AppText.subheadingSemibold),
-                    subtitle: Text('${c.bank ?? 'FinEase'} • ${c.accountNumber}',
-                        style: AppText.caption1),
+                    subtitle: Text(
+                      '${c.bank ?? 'Finease Demo'} • ${c.accountNumber}',
+                      style: AppText.caption1,
+                    ),
                     onTap: () {
                       setState(() {
                         _nameCtrl.text = c.name;
@@ -94,8 +100,10 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
   }
 
   Future<void> _confirmAndSend(AppStore store) async {
+    if (_submitting) return;
     final cur = store.currencyObj;
-    if (_amount <= 0 || _amount > store.currentBalance) {
+    final amountCentimes = _amountCentimes;
+    if (amountCentimes <= 0 || amountCentimes > store.currentBalanceCentimes) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Insufficient balance for this transfer.')),
       );
@@ -103,11 +111,10 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
     }
 
     final recipientName = _tab == 1
-        ? '${Currency.byCode(_ownTargetCurrency).name} Wallet'
+        ? '${Currency.byCode(_ownTargetCurrency).localizedName(context.isArabic)} Wallet'
         : _nameCtrl.text.trim();
-    final recipientAcc = _tab == 1
-        ? _ownTargetCurrency
-        : _accountCtrl.text.trim();
+    final recipientAcc =
+        _tab == 1 ? _ownTargetCurrency : _accountCtrl.text.trim();
 
     // Step 1: Transaction confirmation sheet (Figma `151:6904`)
     final confirmed = await showModalBottomSheet<bool>(
@@ -119,22 +126,19 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Confirm transfer', style: AppText.title2),
+              Text(context.tr('confirm_transfer'), style: AppText.title2),
               const SizedBox(height: 16),
               _ConfirmRow('From',
-                  "${store.user?.fullName ?? 'John Doe'}'s ${cur.code} account"),
+                  "${store.user?.fullName ?? 'John Doe'} (${cur.code})"),
               _ConfirmRow('To', recipientName),
               _ConfirmRow('Account', recipientAcc),
-              _ConfirmRow(
-                'Amount',
-                '${cur.symbol}${NumberFormat('#,##0.00').format(_amount)}',
-              ),
-              const _ConfirmRow('Fee', 'Free'),
+              _ConfirmRow('Amount', Money.format(amountCentimes, cur)),
+              _ConfirmRow('Fee', context.tr('free_fee')),
               if (_noteCtrl.text.trim().isNotEmpty)
                 _ConfirmRow('Note', _noteCtrl.text.trim()),
               const SizedBox(height: 20),
               PrimaryButton(
-                label: 'Confirm & authorize',
+                label: context.tr('confirm_authorize'),
                 onPressed: () => Navigator.of(ctx).pop(true),
               ),
             ],
@@ -145,32 +149,43 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    // Step 2: Passcode verification
+    // Step 2: PIN verification (never shows PIN hint in UI)
     final ok = await showPasscodeVerificationSheet(
       context,
-      onVerify: store.verifyPasscode,
-      title: 'Authorize transfer',
-      subtitle:
-          'Enter your 4-digit passcode to send ${cur.symbol}${_amount.toStringAsFixed(2)} (demo: ${store.user?.passcode ?? '1234'})',
+      onVerify: store.verifyPin,
+      onSetNewPin: store.setPin,
+      requiresPinReset: store.requiresPinReset,
+      title: context.tr('confirm_transfer'),
     );
     if (!ok || !mounted) return;
 
-    if (_tab == 1) {
-      await store.exchangeCurrency(
-        fromCode: store.selectedCurrency,
-        toCode: _ownTargetCurrency,
-        fromAmount: _amount,
-      );
-    } else {
-      await store.sendTransfer(
-        recipientName: recipientName,
-        recipientAccount: recipientAcc,
-        amount: _amount,
-        currency: store.selectedCurrency,
-        note: _noteCtrl.text.trim(),
-      );
-    }
+    setState(() => _submitting = true);
+    final res = _tab == 1
+        ? await store.exchangeCurrency(
+            fromCode: store.selectedCurrency,
+            toCode: _ownTargetCurrency,
+            fromAmountCentimes: amountCentimes,
+            idempotencyKey: _idempotencyKey,
+          )
+        : await store.sendTransfer(
+            recipientName: recipientName,
+            recipientAccount: recipientAcc,
+            amountCentimes: amountCentimes,
+            currency: store.selectedCurrency,
+            note: _noteCtrl.text.trim(),
+            idempotencyKey: _idempotencyKey,
+          );
     if (!mounted) return;
+    setState(() {
+      _submitting = false;
+      if (res.success) _idempotencyKey = _uuid.v4();
+    });
+    if (!res.success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Transfer could not be completed.')),
+      );
+      return;
+    }
 
     // Step 3: Successful transaction modal (Figma `151:7266`)
     await showDialog(
@@ -193,16 +208,16 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                   color: AppColors.primary, size: 36),
             ),
             const SizedBox(height: 16),
-            const Text('Successful transaction', style: AppText.title2),
+            Text(context.tr('tx_success'), style: AppText.title2),
             const SizedBox(height: 6),
             Text(
-              '${cur.symbol}${NumberFormat('#,##0.00').format(_amount)} was sent to $recipientName.',
+              '${Money.format(amountCentimes, cur)} → $recipientName',
               style: AppText.footnote,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
             PrimaryButton(
-              label: 'Done',
+              label: context.tr('done'),
               onPressed: () {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).pop();
@@ -224,9 +239,12 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
       _ownTargetCurrency = otherCurrencies.first.code;
     }
 
-    final balanceFormatted = NumberFormat('#,##0.##').format(store.currentBalance);
-    final canContinue = _amount > 0 &&
-        _amount <= store.currentBalance &&
+    final balanceFormatted =
+        Money.formatPlain(store.currentBalanceCentimes, compactWhole: true);
+    final amountCentimes = _amountCentimes;
+    final canContinue = !_submitting &&
+        amountCentimes > 0 &&
+        amountCentimes <= store.currentBalanceCentimes &&
         (_tab == 1 ||
             (_nameCtrl.text.trim().isNotEmpty &&
                 _accountCtrl.text.trim().length >= 6));
@@ -253,7 +271,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Source account card (matches Figma: "John Doe's account ($250)" + account number)
+                    // Source account card
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(14),
@@ -281,7 +299,6 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                     const SizedBox(height: 14),
 
                     if (_tab == 0) ...[
-                      // Recipient name + teal contact picker button (matches Figma transfer1.png!)
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -378,7 +395,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                         color: AppColors.white,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: _amount > store.currentBalance
+                          color: amountCentimes > store.currentBalanceCentimes
                               ? AppColors.error
                               : AppColors.stroke,
                         ),
@@ -412,8 +429,9 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                               Flexible(
                                 child: GestureDetector(
                                   onTap: () => setState(() {
-                                    _amountCtrl.text =
-                                        store.currentBalance.toStringAsFixed(2);
+                                    _amountCtrl.text = Money.formatEditable(
+                                      store.currentBalanceCentimes,
+                                    );
                                   }),
                                   child: Text(
                                     '${context.tr('current_balance')}: $balanceFormatted ${cur.code}',
@@ -421,7 +439,8 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.end,
                                     style: AppText.footnoteMedium.copyWith(
-                                      color: _amount > store.currentBalance
+                                      color: amountCentimes >
+                                              store.currentBalanceCentimes
                                           ? AppColors.error
                                           : AppColors.primary,
                                     ),
@@ -449,6 +468,7 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: PrimaryButton(
                 label: context.tr('continue'),
+                loading: _submitting,
                 onPressed: canContinue ? () => _confirmAndSend(store) : null,
               ),
             ),
