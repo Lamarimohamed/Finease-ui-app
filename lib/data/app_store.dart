@@ -13,6 +13,7 @@ import '../services/biometric_auth_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
 import '../services/otp_service.dart';
+import '../services/p2p_directory_service.dart';
 import '../services/secret_storage.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
@@ -31,6 +32,8 @@ export 'models.dart'
 export '../services/media_picker_service.dart'
     show MediaPickerService, MediaSource, PickedMedia;
 export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
+export '../services/p2p_directory_service.dart'
+    show FineaseQrPayload, P2pDirectoryService, RecipientLookupResult;
 
 /// Central state store for FinEase.
 ///
@@ -55,6 +58,7 @@ class AppStore extends ChangeNotifier {
   final OtpService _otpService;
   final BiometricAuthService _biometrics;
   final KycService _kycService;
+  final P2pDirectoryService _directory;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -64,6 +68,7 @@ class AppStore extends ChangeNotifier {
     OtpService? otpService,
     BiometricAuthService? biometrics,
     KycService? kycService,
+    P2pDirectoryService? directory,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -71,6 +76,7 @@ class AppStore extends ChangeNotifier {
         _otpService = otpService ?? MockOtpService(now: now),
         _biometrics = biometrics ?? const MockBiometricAuthService(),
         _kycService = kycService ?? MockKycService(now: now),
+        _directory = directory ?? const MockP2pDirectoryService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -1094,6 +1100,47 @@ class AppStore extends ChangeNotifier {
       idempotencyKey: idempotencyKey ?? _uuid.v4(),
       note: note,
       isOwnTransfer: isOwnTransfer,
+    );
+    if (res.success && !res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
+
+  /// Resolves a recipient's verified full name from a phone number, account number,
+  /// or scanned FinEase QR payload BEFORE confirming a transfer.
+  Future<RecipientLookupResult?> lookupRecipient(String query) {
+    return _directory.lookup(
+      query: query,
+      registeredUsers: registeredUsers,
+      contacts: contacts,
+    );
+  }
+
+  /// Credits a simulated incoming P2P transfer (Demo) with notification showing
+  /// the sender's name and formatted amount.
+  Future<LedgerResult> receiveDemoTransfer({
+    required String senderName,
+    required int amountCentimes,
+    required String currency,
+    String? note,
+    String? idempotencyKey,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final res = await _ledger.executeIncomingTransfer(
+      actorUserId: u.id,
+      targetUserId: u.id,
+      vault: vault,
+      senderName: senderName,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
+      note: note,
     );
     if (res.success && !res.wasDuplicate) {
       await _persist();

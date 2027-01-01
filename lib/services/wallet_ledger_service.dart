@@ -88,6 +88,19 @@ abstract class WalletLedgerService {
     required ExternalProviderCall providerCall,
     String? note,
   });
+
+  /// Credits an incoming P2P transfer atomically and records a notification
+  /// containing the sender's name and formatted amount.
+  Future<LedgerResult> executeIncomingTransfer({
+    required String actorUserId,
+    required String targetUserId,
+    required UserVault vault,
+    required String senderName,
+    required int amountCentimes,
+    required String currency,
+    required String idempotencyKey,
+    String? note,
+  });
 }
 
 /// On-device DEMO ledger enforcing integer centimes, per-user ownership checks,
@@ -443,5 +456,62 @@ class MockWalletLedgerService implements WalletLedgerService {
         errorCode: 'provider_failed_refunded',
       );
     }
+  }
+
+  @override
+  Future<LedgerResult> executeIncomingTransfer({
+    required String actorUserId,
+    required String targetUserId,
+    required UserVault vault,
+    required String senderName,
+    required int amountCentimes,
+    required String currency,
+    required String idempotencyKey,
+    String? note,
+  }) async {
+    _assertOwner(actorUserId, targetUserId);
+    if (amountCentimes <= 0) {
+      return const LedgerResult(success: false, errorCode: 'invalid_amount');
+    }
+
+    final existing = _findExistingByKey(vault, idempotencyKey);
+    if (existing != null) {
+      return LedgerResult(
+        success: true,
+        wasDuplicate: true,
+        transaction: existing,
+      );
+    }
+
+    final now = DateTime.now();
+    final cur = Currency.byCode(currency);
+    final tx = AppTransaction(
+      id: _uuid.v4(),
+      type: TxType.transferIn,
+      category: TxCategory.transfers,
+      title: senderName,
+      subtitle: 'Incoming transfer',
+      amountCentimes: amountCentimes,
+      currency: currency,
+      date: now,
+      note: note,
+      idempotencyKey: idempotencyKey,
+    );
+
+    vault.balancesCentimes[currency] =
+        (vault.balancesCentimes[currency] ?? 0) + amountCentimes;
+    vault.transactions.insert(0, tx);
+    vault.idempotencyRegistry[idempotencyKey] = tx.id;
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Money received from $senderName',
+        body:
+            '$senderName sent you ${Money.format(amountCentimes, cur)}.',
+        date: now,
+      ),
+    );
+    return LedgerResult(success: true, transaction: tx);
   }
 }

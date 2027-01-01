@@ -45,25 +45,32 @@ class PrimaryButton extends StatelessWidget {
                       color: AppColors.white,
                     ),
                   )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (leading != null) ...[
-                        leading!,
-                        const SizedBox(width: 6),
-                      ],
-                      Text(
-                        label,
-                        style: (height <= 40
-                                ? AppText.footnoteMedium
-                                : AppText.subheadingSemibold)
-                            .copyWith(
-                          color: enabled
-                              ? AppColors.white
-                              : AppColors.disabledText,
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (leading != null) ...[
+                          leading!,
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: (height <= 40
+                                    ? AppText.footnoteMedium
+                                    : AppText.subheadingSemibold)
+                                .copyWith(
+                              color: enabled
+                                  ? AppColors.white
+                                  : AppColors.disabledText,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
           ),
         ),
@@ -106,20 +113,27 @@ class SecondaryButton extends StatelessWidget {
           onTap: onPressed,
           borderRadius: BorderRadius.circular(8),
           child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  label,
-                  style: AppText.subheadingSemibold.copyWith(
-                    color: textColor ?? AppColors.primary,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (leading != null) ...[
+                    leading!,
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.subheadingSemibold.copyWith(
+                        color: textColor ?? AppColors.primary,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

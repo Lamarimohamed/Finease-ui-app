@@ -9,6 +9,8 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../home/home_screen.dart';
+import '../qr/qr_scanner_screen.dart';
+import '../qr/receive_qr_screen.dart';
 import 'transfer_form_screen.dart';
 
 /// Transfer hub tab matching Figma `Transfer overall screen` (`188:12357`).
@@ -128,7 +130,63 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
               ),
             ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SecondaryButton(
+                      height: 40,
+                      label: context.tr('scan_qr'),
+                      onPressed: () async {
+                        final demoSample = const FineaseQrPayload(
+                          kind: 'p2p',
+                          identifier: '160098765432',
+                          displayName: 'Yasmine Mansouri',
+                          phone: '+213661102030',
+                          amountCentimes: 250000,
+                          currency: 'DZD',
+                        ).encode();
+                        final raw = await Navigator.of(context).push<String>(
+                          MaterialPageRoute(
+                            builder: (_) => QrScannerScreen(
+                              title: context.tr('scan_qr'),
+                              demoSamplePayload: demoSample,
+                            ),
+                          ),
+                        );
+                        if (!context.mounted || raw == null) return;
+                        final found = await store.lookupRecipient(raw);
+                        if (!context.mounted || found == null) return;
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => TransferFormScreen(
+                              initialVerifiedRecipient: found,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SecondaryButton(
+                      height: 40,
+                      label: context.tr('receive_qr_short'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const ReceiveQrScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
 
             Expanded(
               child: ListView(
