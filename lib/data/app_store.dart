@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../core/money/money.dart';
 import '../core/security/password_hasher.dart';
 import '../features/wallet/transaction_filter.dart';
+import '../services/algeria_bills_service.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
@@ -21,6 +22,13 @@ import 'state_migration.dart';
 
 export '../features/wallet/transaction_filter.dart'
     show TransactionFilter, TxDateRangeFilter, TxDirectionFilter;
+export '../services/algeria_bills_service.dart'
+    show
+        AlgeriaBillsService,
+        CcpAccountInfo,
+        MockAlgeriaBillsService,
+        TelecomServiceType,
+        TelecomSubscriberInfo;
 export 'models.dart'
     show
         AppNotification,
@@ -59,6 +67,7 @@ class AppStore extends ChangeNotifier {
   final BiometricAuthService _biometrics;
   final KycService _kycService;
   final P2pDirectoryService _directory;
+  final AlgeriaBillsService _billsService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -69,6 +78,7 @@ class AppStore extends ChangeNotifier {
     BiometricAuthService? biometrics,
     KycService? kycService,
     P2pDirectoryService? directory,
+    AlgeriaBillsService? billsService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -77,6 +87,7 @@ class AppStore extends ChangeNotifier {
         _biometrics = biometrics ?? const MockBiometricAuthService(),
         _kycService = kycService ?? MockKycService(now: now),
         _directory = directory ?? const MockP2pDirectoryService(),
+        _billsService = billsService ?? const MockAlgeriaBillsService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -1211,6 +1222,70 @@ class AppStore extends ChangeNotifier {
       notifyListeners();
     }
     return res;
+  }
+
+  // ---- Bills (Algérie Télécom ADSL/Fibre) & Algérie Poste CCP RIP ----
+
+  Future<TelecomSubscriberInfo?> fetchTelecomBill({
+    required TelecomServiceType serviceType,
+    required String lineNumber,
+  }) =>
+      _billsService.fetchTelecomBill(
+        serviceType: serviceType,
+        lineNumber: lineNumber,
+      );
+
+  Future<LedgerResult> payTelecomBill({
+    required TelecomSubscriberInfo bill,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) {
+    final key = idempotencyKey ?? _uuid.v4();
+    final kindLabel =
+        bill.serviceType == TelecomServiceType.fibre ? 'Fibre' : 'ADSL';
+    return payExternal(
+      amountCentimes: bill.amountCentimes,
+      currency: 'DZD',
+      title: 'Algérie Télécom $kindLabel',
+      subtitle: '${bill.subscriberName} • ${bill.lineNumber} (Demo)',
+      category: TxCategory.bills,
+      note: '${bill.planName} • Ref ${bill.reference}',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _billsService.payTelecomBill(bill: bill, idempotencyKey: key);
+      },
+    );
+  }
+
+  Future<CcpAccountInfo?> lookupCcpRip(String rawRip) =>
+      _billsService.lookupCcpRip(rawRip);
+
+  Future<LedgerResult> sendCcpTransfer({
+    required CcpAccountInfo recipient,
+    required int amountCentimes,
+    String? note,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) {
+    final key = idempotencyKey ?? _uuid.v4();
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: 'CCP • ${recipient.holderName}',
+      subtitle: 'RIP ••••${recipient.rip20.substring(16)} (Demo)',
+      category: TxCategory.transfers,
+      note: note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _billsService.sendCcpTransfer(
+          recipient: recipient,
+          amountCentimes: amountCentimes,
+          idempotencyKey: key,
+        );
+      },
+    );
   }
 
   // ---- Cards (tokenized only, never full PAN/CVV) ----

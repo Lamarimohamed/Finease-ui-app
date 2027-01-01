@@ -8,6 +8,7 @@ import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
+import '../bills/bills_screen.dart';
 import '../home/home_screen.dart';
 import '../qr/qr_scanner_screen.dart';
 import '../qr/receive_qr_screen.dart';
@@ -183,6 +184,19 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     ),
                   ),
                 ],
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SecondaryButton(
+                height: 40,
+                label: context.tr('bills_ccp_title'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const BillsScreen()),
+                ),
               ),
             ),
 
