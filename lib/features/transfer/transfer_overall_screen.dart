@@ -12,6 +12,7 @@ import '../bills/bills_screen.dart';
 import '../home/home_screen.dart';
 import '../qr/qr_scanner_screen.dart';
 import '../qr/receive_qr_screen.dart';
+import '../topup/phone_topup_screen.dart';
 import 'transfer_form_screen.dart';
 
 /// Transfer hub tab matching Figma `Transfer overall screen` (`188:12357`).
@@ -191,12 +192,30 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
 
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SecondaryButton(
-                height: 40,
-                label: context.tr('bills_ccp_title'),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const BillsScreen()),
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SecondaryButton(
+                      height: 40,
+                      label: context.tr('bills_ccp_title'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const BillsScreen()),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SecondaryButton(
+                      height: 40,
+                      label: context.tr('phone_topup_title'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const PhoneTopUpScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
 

@@ -15,6 +15,7 @@ import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
 import '../services/otp_service.dart';
 import '../services/p2p_directory_service.dart';
+import '../services/phone_topup_service.dart';
 import '../services/secret_storage.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
@@ -29,6 +30,8 @@ export '../services/algeria_bills_service.dart'
         MockAlgeriaBillsService,
         TelecomServiceType,
         TelecomSubscriberInfo;
+export '../services/phone_topup_service.dart'
+    show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
 export 'models.dart'
     show
         AppNotification,
@@ -68,6 +71,7 @@ class AppStore extends ChangeNotifier {
   final KycService _kycService;
   final P2pDirectoryService _directory;
   final AlgeriaBillsService _billsService;
+  final PhoneTopUpService _phoneTopUpService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -79,6 +83,7 @@ class AppStore extends ChangeNotifier {
     KycService? kycService,
     P2pDirectoryService? directory,
     AlgeriaBillsService? billsService,
+    PhoneTopUpService? phoneTopUpService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -88,6 +93,7 @@ class AppStore extends ChangeNotifier {
         _kycService = kycService ?? MockKycService(now: now),
         _directory = directory ?? const MockP2pDirectoryService(),
         _billsService = billsService ?? const MockAlgeriaBillsService(),
+        _phoneTopUpService = phoneTopUpService ?? const MockPhoneTopUpService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -1281,6 +1287,40 @@ class AppStore extends ChangeNotifier {
         if (simulateProviderFailure) return false;
         return _billsService.sendCcpTransfer(
           recipient: recipient,
+          amountCentimes: amountCentimes,
+          idempotencyKey: key,
+        );
+      },
+    );
+  }
+
+  // ---- Mobile Phone Top-Up (Mobilis 06 / Djezzy 07 / Ooredoo 05) ----
+
+  Future<LedgerResult> executePhoneTopUp({
+    required String rawPhone,
+    required int amountCentimes,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) async {
+    final localPhone = PhoneTopUpService.normalizeLocalMobile(rawPhone);
+    final operator = PhoneTopUpService.detectOperator(localPhone);
+    if (!PhoneTopUpService.isValidMobile(localPhone) || operator == null) {
+      return const LedgerResult(success: false, errorCode: 'invalid_phone');
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: '${operator.displayName} Top-Up',
+      subtitle: '$localPhone (Demo)',
+      category: TxCategory.bills,
+      note: 'Mobile recharge • ${operator.displayName} (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _phoneTopUpService.topUp(
+          operator: operator,
+          localPhone10: localPhone,
           amountCentimes: amountCentimes,
           idempotencyKey: key,
         );

@@ -334,6 +334,14 @@ class AppL10n {
       'bills_demo_fail_toggle': 'Simulate provider failure (test auto-refund)',
       'bills_refunded_msg': 'Provider failed — amount automatically refunded to your DZD balance.',
       'bills_insufficient_dzd': 'Insufficient DZD balance.',
+      // Phone Top-Up
+      'phone_topup_title': 'Phone top-up',
+      'phone_topup_mobile_label': 'Algerian mobile number (06 / 07 / 05)',
+      'phone_topup_mobile_hint': '0661 22 33 44',
+      'phone_topup_operator': 'Detected operator',
+      'phone_topup_unknown_op': 'Start with 06 (Mobilis), 07 (Djezzy), or 05 (Ooredoo)',
+      'phone_topup_amount': 'Recharge amount (DZD)',
+      'phone_topup_cta': 'Review & recharge (Demo)',
     },
     'ar': {
       // Splash & Onboarding
@@ -664,6 +672,14 @@ class AppL10n {
       'bills_demo_fail_toggle': 'محاكاة فشل المزوّد (اختبار الاسترداد التلقائي)',
       'bills_refunded_msg': 'فشل المزوّد — تم استرداد المبلغ تلقائياً إلى رصيدك بالدينار.',
       'bills_insufficient_dzd': 'رصيد الدينار الجزائري غير كافٍ.',
+      // Phone Top-Up
+      'phone_topup_title': 'شحن الهاتف',
+      'phone_topup_mobile_label': 'رقم الهاتف المحمول (06 / 07 / 05)',
+      'phone_topup_mobile_hint': '0661 22 33 44',
+      'phone_topup_operator': 'المتعامل المكتشف',
+      'phone_topup_unknown_op': 'يبدأ بـ 06 (موبيليس) أو 07 (جيزي) أو 05 (أوريدو)',
+      'phone_topup_amount': 'مبلغ الشحن (د.ج)',
+      'phone_topup_cta': 'مراجعة وشحن الرصيد (تجريبي)',
     },
   };
 
