@@ -903,18 +903,30 @@ class _NavTab extends StatelessWidget {
   }
 }
 
-/// Interactive PIN verification modal (never displays or logs the stored PIN).
+/// Interactive 6-digit transaction PIN verification modal (never displays or logs the stored PIN).
 ///
-/// When [requiresPinReset] is true (e.g. after v1->v2 migration wiped legacy
-/// plaintext passcodes), prompts the user to choose a new PIN via [onSetNewPin].
+/// Supports:
+/// - 6-digit PIN entry (same sheet style).
+/// - 3-attempt lockout reporting via [onVerifyDetailed], [isLocked], and [lockRemaining].
+/// - Optional biometric unlock button when [biometricsAvailable] is true and not locked.
+/// - Setting a new 6-digit PIN when [requiresPinReset] is true.
 Future<bool> showPasscodeVerificationSheet(
   BuildContext context, {
-  required Future<bool> Function(String code) onVerify,
-  Future<void> Function(String newPin)? onSetNewPin,
+  Future<bool> Function(String code)? onVerify,
+  Future<PinVerifyResult> Function(String code)? onVerifyDetailed,
+  Future<bool> Function(String newPin)? onSetNewPin,
   bool requiresPinReset = false,
+  bool isLocked = false,
+  Duration? lockRemaining,
+  bool biometricsAvailable = false,
+  Future<bool> Function()? onBiometricUnlock,
   String? title,
   String? subtitle,
 }) async {
+  assert(
+    onVerify != null || onVerifyDetailed != null || requiresPinReset,
+    'Provide either onVerify or onVerifyDetailed',
+  );
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -926,8 +938,13 @@ Future<bool> showPasscodeVerificationSheet(
           ? ctx.tr('set_new_pin_sub')
           : (subtitle ?? ctx.tr('enter_pin_sub')),
       onVerify: onVerify,
+      onVerifyDetailed: onVerifyDetailed,
       onSetNewPin: onSetNewPin,
       requiresPinReset: requiresPinReset,
+      initialLocked: isLocked,
+      initialLockRemaining: lockRemaining,
+      biometricsAvailable: biometricsAvailable,
+      onBiometricUnlock: onBiometricUnlock,
     ),
   );
   return result == true;
@@ -936,16 +953,26 @@ Future<bool> showPasscodeVerificationSheet(
 class _PasscodeSheet extends StatefulWidget {
   final String title;
   final String subtitle;
-  final Future<bool> Function(String code) onVerify;
-  final Future<void> Function(String newPin)? onSetNewPin;
+  final Future<bool> Function(String code)? onVerify;
+  final Future<PinVerifyResult> Function(String code)? onVerifyDetailed;
+  final Future<bool> Function(String newPin)? onSetNewPin;
   final bool requiresPinReset;
+  final bool initialLocked;
+  final Duration? initialLockRemaining;
+  final bool biometricsAvailable;
+  final Future<bool> Function()? onBiometricUnlock;
 
   const _PasscodeSheet({
     required this.title,
     required this.subtitle,
-    required this.onVerify,
+    this.onVerify,
+    this.onVerifyDetailed,
     this.onSetNewPin,
     this.requiresPinReset = false,
+    this.initialLocked = false,
+    this.initialLockRemaining,
+    this.biometricsAvailable = false,
+    this.onBiometricUnlock,
   });
 
   @override
@@ -953,24 +980,70 @@ class _PasscodeSheet extends StatefulWidget {
 }
 
 class _PasscodeSheetState extends State<_PasscodeSheet> {
+  static const int _pinLen = 6;
   String _code = '';
   String? _error;
   bool _checking = false;
+  late bool _locked = widget.initialLocked;
+  late Duration? _lockRemaining = widget.initialLockRemaining;
+
+  String _formatLockMessage(BuildContext context, Duration? remaining) {
+    final secs = (remaining?.inSeconds ?? 300).clamp(1, 3600);
+    if (secs >= 60) {
+      final mins = (secs + 59) ~/ 60;
+      return '${context.tr('pin_locked_msg')} $mins ${context.tr('pin_minutes_short')}.';
+    }
+    return '${context.tr('pin_locked_msg')} $secs ${context.tr('pin_seconds_short')}.';
+  }
 
   Future<void> _tapDigit(String d) async {
-    if (_checking || _code.length >= 4) return;
+    if (_checking || _locked || _code.length >= _pinLen) return;
     setState(() {
       _error = null;
       _code += d;
     });
-    if (_code.length == 4) {
+    if (_code.length == _pinLen) {
       setState(() => _checking = true);
       if (widget.requiresPinReset && widget.onSetNewPin != null) {
-        await widget.onSetNewPin!(_code);
-        if (mounted) Navigator.of(context).pop(true);
+        final saved = await widget.onSetNewPin!(_code);
+        if (!mounted) return;
+        if (saved) {
+          Navigator.of(context).pop(true);
+        } else {
+          setState(() {
+            _checking = false;
+            _error = context.tr('incorrect_pin');
+            _code = '';
+          });
+        }
         return;
       }
-      final ok = await widget.onVerify(_code);
+
+      if (widget.onVerifyDetailed != null) {
+        final res = await widget.onVerifyDetailed!(_code);
+        if (!mounted) return;
+        if (res.success) {
+          Navigator.of(context).pop(true);
+        } else if (res.locked) {
+          setState(() {
+            _checking = false;
+            _locked = true;
+            _lockRemaining = res.lockRemaining;
+            _error = _formatLockMessage(context, res.lockRemaining);
+            _code = '';
+          });
+        } else {
+          setState(() {
+            _checking = false;
+            _error =
+                '${context.tr('pin_attempts_left')} ${res.attemptsRemaining}';
+            _code = '';
+          });
+        }
+        return;
+      }
+
+      final ok = await widget.onVerify!(_code);
       if (!mounted) return;
       if (ok) {
         Navigator.of(context).pop(true);
@@ -984,13 +1057,39 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
     }
   }
 
+  Future<void> _tapBiometrics() async {
+    if (_checking || _locked || widget.onBiometricUnlock == null) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    final ok = await widget.onBiometricUnlock!();
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _checking = false;
+        _error = context.tr('biometric_failed');
+      });
+    }
+  }
+
   void _backspace() {
-    if (_checking || _code.isEmpty) return;
+    if (_checking || _locked || _code.isEmpty) return;
     setState(() => _code = _code.substring(0, _code.length - 1));
   }
 
   @override
   Widget build(BuildContext context) {
+    final showBiometrics = widget.biometricsAvailable &&
+        !widget.requiresPinReset &&
+        !_locked &&
+        widget.onBiometricUnlock != null;
+    final errorDisplay = _locked
+        ? (_error ?? _formatLockMessage(context, _lockRemaining))
+        : _error;
+
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
@@ -1006,7 +1105,11 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
               ),
             ),
             const SizedBox(height: 20),
-            Text(widget.title, style: AppText.title2),
+            Text(
+              _locked ? context.tr('pin_locked_title') : widget.title,
+              style: AppText.title2,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 6),
             Text(
               widget.subtitle,
@@ -1016,17 +1119,17 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
             const SizedBox(height: 24),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(4, (i) {
+              children: List.generate(_pinLen, (i) {
                 final filled = i < _code.length;
                 return Container(
-                  width: 16,
-                  height: 16,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  width: 14,
+                  height: 14,
+                  margin: const EdgeInsets.symmetric(horizontal: 7),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: filled ? AppColors.primary : Colors.transparent,
                     border: Border.all(
-                      color: _error != null
+                      color: errorDisplay != null
                           ? AppColors.error
                           : (filled ? AppColors.primary : AppColors.muted),
                       width: 2,
@@ -1035,15 +1138,23 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
                 );
               }),
             ),
-            if (_error != null) ...[
+            if (errorDisplay != null) ...[
               const SizedBox(height: 10),
               Text(
-                _error!,
+                errorDisplay,
                 style: AppText.caption1.copyWith(color: AppColors.error),
+                textAlign: TextAlign.center,
               ),
             ],
             const SizedBox(height: 24),
-            _NumPad(onDigit: _tapDigit, onBackspace: _backspace),
+            Opacity(
+              opacity: _locked ? 0.45 : 1.0,
+              child: _NumPad(
+                onDigit: _tapDigit,
+                onBackspace: _backspace,
+                onBiometric: showBiometrics ? _tapBiometrics : null,
+              ),
+            ),
           ],
         ),
       ),
@@ -1054,8 +1165,13 @@ class _PasscodeSheetState extends State<_PasscodeSheet> {
 class _NumPad extends StatelessWidget {
   final ValueChanged<String> onDigit;
   final VoidCallback onBackspace;
+  final VoidCallback? onBiometric;
 
-  const _NumPad({required this.onDigit, required this.onBackspace});
+  const _NumPad({
+    required this.onDigit,
+    required this.onBackspace,
+    this.onBiometric,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1063,7 +1179,7 @@ class _NumPad extends StatelessWidget {
       ['1', '2', '3'],
       ['4', '5', '6'],
       ['7', '8', '9'],
-      ['', '0', 'back'],
+      ['bio', '0', 'back'],
     ];
     return Column(
       children: rows.map((row) {
@@ -1072,7 +1188,26 @@ class _NumPad extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: row.map((key) {
-              if (key.isEmpty) return const SizedBox(width: 72, height: 54);
+              if (key == 'bio') {
+                if (onBiometric == null) {
+                  return const SizedBox(width: 72, height: 54);
+                }
+                return SizedBox(
+                  width: 72,
+                  height: 54,
+                  child: InkWell(
+                    onTap: onBiometric,
+                    borderRadius: BorderRadius.circular(12),
+                    child: const Center(
+                      child: Icon(
+                        Icons.fingerprint_rounded,
+                        color: AppColors.primary,
+                        size: 28,
+                      ),
+                    ),
+                  ),
+                );
+              }
               if (key == 'back') {
                 return SizedBox(
                   width: 72,

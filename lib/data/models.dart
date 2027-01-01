@@ -434,6 +434,12 @@ class UserProfile {
   /// True after migrating from v1 (plaintext passcode deleted) until the user sets a new PIN.
   final bool requiresPinReset;
 
+  /// Consecutive failed 6-digit transaction PIN attempts (persisted per user).
+  final int failedPinAttempts;
+
+  /// Timestamp until which transaction PIN verification is locked after 3 failures.
+  final DateTime? pinLockedUntil;
+
   const UserProfile({
     required this.id,
     required this.email,
@@ -449,6 +455,8 @@ class UserProfile {
     required this.accountNumber,
     this.identityVerified = false,
     this.requiresPinReset = false,
+    this.failedPinAttempts = 0,
+    this.pinLockedUntil,
   });
 
   String get fullName {
@@ -469,6 +477,9 @@ class UserProfile {
     String? accountType,
     bool? identityVerified,
     bool? requiresPinReset,
+    int? failedPinAttempts,
+    DateTime? pinLockedUntil,
+    bool clearPinLock = false,
   }) =>
       UserProfile(
         id: id,
@@ -485,6 +496,9 @@ class UserProfile {
         accountNumber: accountNumber,
         identityVerified: identityVerified ?? this.identityVerified,
         requiresPinReset: requiresPinReset ?? this.requiresPinReset,
+        failedPinAttempts: failedPinAttempts ?? this.failedPinAttempts,
+        pinLockedUntil:
+            clearPinLock ? null : (pinLockedUntil ?? this.pinLockedUntil),
       );
 
   Map<String, dynamic> toJson() => {
@@ -502,6 +516,8 @@ class UserProfile {
         'accountNumber': accountNumber,
         'identityVerified': identityVerified,
         'requiresPinReset': requiresPinReset,
+        'failedPinAttempts': failedPinAttempts,
+        'pinLockedUntil': pinLockedUntil?.toIso8601String(),
       };
 
   factory UserProfile.fromJson(Map<String, dynamic> j) => UserProfile(
@@ -519,7 +535,28 @@ class UserProfile {
         accountNumber: j['accountNumber'] as String,
         identityVerified: (j['identityVerified'] as bool?) ?? false,
         requiresPinReset: (j['requiresPinReset'] as bool?) ?? false,
+        failedPinAttempts: (j['failedPinAttempts'] as num?)?.toInt() ?? 0,
+        pinLockedUntil: j['pinLockedUntil'] != null
+            ? DateTime.tryParse(j['pinLockedUntil'] as String)
+            : null,
       );
+}
+
+/// Structured outcome of a 6-digit transaction PIN verification attempt.
+class PinVerifyResult {
+  final bool success;
+  final bool locked;
+  final int attemptsRemaining;
+  final Duration? lockRemaining;
+  final String? errorCode;
+
+  const PinVerifyResult({
+    required this.success,
+    this.locked = false,
+    this.attemptsRemaining = 0,
+    this.lockRemaining,
+    this.errorCode,
+  });
 }
 
 /// Per-user isolated financial vault.

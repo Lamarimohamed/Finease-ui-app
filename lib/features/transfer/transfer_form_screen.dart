@@ -149,12 +149,18 @@ class _TransferFormScreenState extends State<TransferFormScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    // Step 2: PIN verification (never shows PIN hint in UI)
+    // Step 2: 6-digit PIN (or biometrics) verification
     final ok = await showPasscodeVerificationSheet(
       context,
-      onVerify: store.verifyPin,
+      onVerifyDetailed: store.verifyPinDetailed,
       onSetNewPin: store.setPin,
       requiresPinReset: store.requiresPinReset,
+      isLocked: store.isPinLocked,
+      lockRemaining: store.pinLockRemaining,
+      biometricsAvailable: store.biometricsEnabled,
+      onBiometricUnlock: () => store.authenticateWithBiometrics(
+        reason: context.tr('biometric_reason'),
+      ),
       title: context.tr('confirm_transfer'),
     );
     if (!ok || !mounted) return;

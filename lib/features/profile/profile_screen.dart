@@ -348,33 +348,80 @@ class ProfileScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Settings', style: AppText.title2),
+                Text(ctx.tr('settings'), style: AppText.title2),
                 const SizedBox(height: 12),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: AppColors.primary,
-                  title: const Text('Push notifications',
-                      style: AppText.subheadingSemibold),
+                  title: Text(
+                    ctx.tr('push_notifications'),
+                    style: AppText.subheadingSemibold,
+                  ),
                   value: s.notificationsEnabled,
                   onChanged: (v) => s.setPreferences(notifications: v),
                 ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: AppColors.primary,
-                  title: const Text('Biometric unlock',
-                      style: AppText.subheadingSemibold),
+                  title: Text(
+                    ctx.tr('biometric_unlock'),
+                    style: AppText.subheadingSemibold,
+                  ),
+                  subtitle: s.isDemoBiometrics
+                      ? Text(
+                          ctx.tr('biometric_demo_sub'),
+                          style: AppText.caption1,
+                        )
+                      : null,
                   value: s.biometricsEnabled,
-                  onChanged: (v) => s.setPreferences(biometrics: v),
+                  onChanged: (v) async {
+                    await s.toggleBiometrics(
+                      v,
+                      reason: ctx.tr('biometric_reason'),
+                    );
+                  },
+                ),
+                const Divider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ctx.tr('auto_logout_title'),
+                        style: AppText.subheadingSemibold,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [1, 5, 15, 0].map((mins) {
+                          final selected = s.autoLogoutMinutes == mins;
+                          final label = mins == 0
+                              ? ctx.tr('auto_logout_off')
+                              : '$mins ${ctx.tr('auto_logout_min')}';
+                          return ChoiceChip(
+                            label: Text(label),
+                            selected: selected,
+                            selectedColor: AppColors.primaryLight,
+                            onSelected: (_) => s.setAutoLogoutMinutes(mins),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 SecondaryButton(
-                  label: 'Reset demo data',
+                  label: ctx.tr('reset_demo'),
                   onPressed: () async {
                     await s.resetDemoData();
                     if (!ctx.mounted) return;
                     Navigator.of(ctx).pop();
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Demo data restored')),
+                      SnackBar(
+                        content: Text(context.tr('demo_data_restored')),
+                      ),
                     );
                   },
                 ),

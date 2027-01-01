@@ -131,6 +131,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final store = AppStore(secrets: InMemorySecretStorage());
+    addTearDown(store.dispose);
     await store.init();
     await store.loginAsDemo();
 

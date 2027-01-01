@@ -385,9 +385,15 @@ class _CardsScreenState extends State<CardsScreen> {
     }
     final ok = await showPasscodeVerificationSheet(
       context,
-      onVerify: store.verifyPin,
+      onVerifyDetailed: store.verifyPinDetailed,
       onSetNewPin: store.setPin,
       requiresPinReset: store.requiresPinReset,
+      isLocked: store.isPinLocked,
+      lockRemaining: store.pinLockRemaining,
+      biometricsAvailable: store.biometricsEnabled,
+      onBiometricUnlock: () => store.authenticateWithBiometrics(
+        reason: context.tr('biometric_reason'),
+      ),
       title: context.tr('card_details'),
     );
     if (!ok || !mounted) return;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -7,12 +8,15 @@ import 'package:uuid/uuid.dart';
 
 import '../core/money/money.dart';
 import '../core/security/password_hasher.dart';
+import '../services/biometric_auth_service.dart';
+import '../services/otp_service.dart';
 import '../services/secret_storage.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
 import 'state_migration.dart';
 
-export 'models.dart' show AppNotification, ScheduledDeposit;
+export 'models.dart' show AppNotification, PinVerifyResult, ScheduledDeposit;
+export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
 
 /// Central state store for FinEase.
 ///
@@ -21,22 +25,38 @@ export 'models.dart' show AppNotification, ScheduledDeposit;
 ///   notifications per user (`_vaultsByUserId[user.id]`).
 /// - Delegates balance-changing operations to [WalletLedgerService] (backed by
 ///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
-/// - Stores password & PIN PBKDF2 hashes only in [SecretStorage], never in
+/// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
 ///   plaintext SharedPreferences, and never stores full card numbers or CVV.
 class AppStore extends ChangeNotifier {
   static const _uuid = Uuid();
   static const _demoUserId = 'usr_demo_john';
 
+  static const int pinLength = 6;
+  static const int maxPinAttempts = 3;
+  static const Duration pinLockDuration = Duration(minutes: 5);
+  static const int defaultAutoLogoutMinutes = 5;
+
   final WalletLedgerService _ledger;
   final SecretStorage _secrets;
+  final OtpService _otpService;
+  final BiometricAuthService _biometrics;
+  final DateTime Function() _now;
 
   AppStore({
     WalletLedgerService? ledger,
     SecretStorage? secrets,
+    OtpService? otpService,
+    BiometricAuthService? biometrics,
+    DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
-        _secrets = secrets ?? SecureSecretStorage();
+        _secrets = secrets ?? SecureSecretStorage(),
+        _otpService = otpService ?? MockOtpService(now: now),
+        _biometrics = biometrics ?? const MockBiometricAuthService(),
+        _now = now ?? DateTime.now;
 
   bool get isDemoLedger => _ledger.isDemo;
+  bool get isDemoOtp => _otpService.isDemo;
+  bool get isDemoBiometrics => _biometrics.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -52,6 +72,11 @@ class AppStore extends ChangeNotifier {
 
   bool notificationsEnabled = true;
   bool biometricsEnabled = false;
+  int autoLogoutMinutes = defaultAutoLogoutMinutes; // 0 = disabled
+  bool sessionTimedOut = false;
+
+  DateTime? _lastActivityAt;
+  Timer? _inactivityTimer;
 
   // Draft registration state while walking through sign-up wizard
   String draftEmail = '';
@@ -163,7 +188,7 @@ class AppStore extends ChangeNotifier {
     );
     await _secrets.write(
       StateMigration.pinSecretKey(demoUser.id),
-      PasswordHasher.hash('1234'),
+      PasswordHasher.hash('123456'),
     );
 
     registeredUsers
@@ -376,6 +401,7 @@ class AppStore extends ChangeNotifier {
       'vaultsByUserId': _vaultsByUserId.map((k, v) => MapEntry(k, v.toJson())),
       'notificationsEnabled': notificationsEnabled,
       'biometricsEnabled': biometricsEnabled,
+      'autoLogoutMinutes': autoLogoutMinutes,
     };
     await prefs.setString(StateMigration.v2StorageKey, jsonEncode(data));
   }
@@ -411,6 +437,11 @@ class AppStore extends ChangeNotifier {
 
     notificationsEnabled = (j['notificationsEnabled'] as bool?) ?? true;
     biometricsEnabled = (j['biometricsEnabled'] as bool?) ?? false;
+    autoLogoutMinutes =
+        (j['autoLogoutMinutes'] as num?)?.toInt() ?? defaultAutoLogoutMinutes;
+    if (isAuthenticated) {
+      recordUserActivity();
+    }
   }
 
   // ---- Navigation & session ----
@@ -418,6 +449,7 @@ class AppStore extends ChangeNotifier {
   void setTab(int index) {
     if (currentTab == index) return;
     currentTab = index;
+    recordUserActivity();
     notifyListeners();
   }
 
@@ -453,7 +485,66 @@ class AppStore extends ChangeNotifier {
     _vaultsByUserId.putIfAbsent(candidate.id, () => UserVault());
     isAuthenticated = true;
     hasSeenOnboarding = true;
+    sessionTimedOut = false;
     currentTab = 0;
+    recordUserActivity();
+    await _persist();
+    notifyListeners();
+    return null;
+  }
+
+  /// Sends a mock SMS OTP (behind [OtpService]) to a registered user's phone.
+  ///
+  /// Returns `null` if no registered user matches [rawPhone].
+  Future<OtpChallenge?> requestPhoneLoginOtp(String rawPhone) async {
+    if (!OtpService.isValidPhone(rawPhone)) return null;
+    final normalized = OtpService.normalizePhone(rawPhone);
+    final candidate = registeredUsers
+        .where((u) => OtpService.normalizePhone(u.phone) == normalized)
+        .firstOrNull;
+    if (candidate == null) return null;
+    return _otpService.sendOtp(normalized);
+  }
+
+  /// Completes phone + OTP login after verifying [code] against [challengeId].
+  ///
+  /// Returns `null` on success, or an error code (`'otp_invalid'`, `'otp_expired'`,
+  /// `'otp_too_many'`, `'phone_not_found'`).
+  Future<String?> verifyPhoneLoginOtp({
+    required String rawPhone,
+    required String challengeId,
+    required String code,
+  }) async {
+    final normalized = OtpService.normalizePhone(rawPhone);
+    final candidate = registeredUsers
+        .where((u) => OtpService.normalizePhone(u.phone) == normalized)
+        .firstOrNull;
+    if (candidate == null) {
+      return 'phone_not_found';
+    }
+
+    final verify = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: code,
+    );
+    if (!verify.success) {
+      switch (verify.errorCode) {
+        case 'expired':
+          return 'otp_expired';
+        case 'too_many_attempts':
+          return 'otp_too_many';
+        default:
+          return 'otp_invalid';
+      }
+    }
+
+    user = candidate;
+    _vaultsByUserId.putIfAbsent(candidate.id, () => UserVault());
+    isAuthenticated = true;
+    hasSeenOnboarding = true;
+    sessionTimedOut = false;
+    currentTab = 0;
+    recordUserActivity();
     await _persist();
     notifyListeners();
     return null;
@@ -466,7 +557,9 @@ class AppStore extends ChangeNotifier {
     user = registeredUsers.firstWhere((u) => u.id == _demoUserId);
     isAuthenticated = true;
     hasSeenOnboarding = true;
+    sessionTimedOut = false;
     currentTab = 0;
+    recordUserActivity();
     await _persist();
     notifyListeners();
   }
@@ -478,6 +571,7 @@ class AppStore extends ChangeNotifier {
     final accNum = List.generate(12, (_) => rng.nextInt(10)).join();
     final last4 = List.generate(4, (_) => rng.nextInt(10)).join();
     final userId = 'usr_${_uuid.v4()}';
+    final hasValidPin = RegExp(r'^\d{6}$').hasMatch(draftPasscode);
 
     final newUser = UserProfile(
       id: userId,
@@ -491,7 +585,7 @@ class AppStore extends ChangeNotifier {
       accountType: draftAccountType,
       accountNumber: accNum,
       identityVerified: false, // Must complete KYC
-      requiresPinReset: draftPasscode.isEmpty,
+      requiresPinReset: !hasValidPin,
     );
 
     final pwd = draftPassword.isEmpty ? 'Password123!' : draftPassword;
@@ -499,7 +593,7 @@ class AppStore extends ChangeNotifier {
       StateMigration.passwordSecretKey(userId),
       PasswordHasher.hash(pwd),
     );
-    if (draftPasscode.isNotEmpty) {
+    if (hasValidPin) {
       await _secrets.write(
         StateMigration.pinSecretKey(userId),
         PasswordHasher.hash(draftPasscode),
@@ -559,21 +653,33 @@ class AppStore extends ChangeNotifier {
     user = newUser;
     isAuthenticated = true;
     hasSeenOnboarding = true;
+    sessionTimedOut = false;
     currentTab = 0;
 
     // Clear sensitive draft secrets from memory
     draftPassword = '';
     draftPasscode = '';
 
+    recordUserActivity();
     await _persist();
     notifyListeners();
   }
 
-  Future<void> logout() async {
+  Future<void> logout({bool timedOut = false}) async {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    _lastActivityAt = null;
     isAuthenticated = false;
     user = null;
     currentTab = 0;
+    sessionTimedOut = timedOut;
     await _persist();
+    notifyListeners();
+  }
+
+  void clearSessionTimedOut() {
+    if (!sessionTimedOut) return;
+    sessionTimedOut = false;
     notifyListeners();
   }
 
@@ -581,35 +687,220 @@ class AppStore extends ChangeNotifier {
     await _seedDemoData();
     hasSeenOnboarding = true;
     isAuthenticated = true;
+    sessionTimedOut = false;
     currentTab = 0;
+    recordUserActivity();
     await _persist();
     notifyListeners();
   }
 
-  // ---- PIN management (PBKDF2 in SecretStorage, never logged or shown) ----
+  // ---- Auto-logout inactivity management ----
+
+  /// Records user interaction and resets the inactivity auto-logout timer.
+  void recordUserActivity() {
+    if (!isAuthenticated) return;
+    _lastActivityAt = _now();
+    _scheduleInactivityTimer();
+  }
+
+  void _scheduleInactivityTimer() {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    if (!isAuthenticated || autoLogoutMinutes <= 0) return;
+    _inactivityTimer = Timer(Duration(minutes: autoLogoutMinutes), () {
+      checkInactivityTimeout();
+    });
+  }
+
+  /// Checks whether the session has exceeded [autoLogoutMinutes] of inactivity
+  /// (e.g. after returning from background or when the timer fires).
+  Future<bool> checkInactivityTimeout() async {
+    if (!isAuthenticated || autoLogoutMinutes <= 0 || _lastActivityAt == null) {
+      return false;
+    }
+    final elapsed = _now().difference(_lastActivityAt!);
+    if (elapsed >= Duration(minutes: autoLogoutMinutes)) {
+      await logout(timedOut: true);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> setAutoLogoutMinutes(int minutes) async {
+    if (minutes < 0) return;
+    autoLogoutMinutes = minutes;
+    if (isAuthenticated) {
+      recordUserActivity();
+    }
+    await _persist();
+    notifyListeners();
+  }
+
+  // ---- 6-digit PIN management & 3-attempt lockout (PBKDF2 in SecretStorage) ----
 
   bool get requiresPinReset => user?.requiresPinReset ?? false;
 
-  Future<bool> verifyPin(String pin) async {
-    final u = user;
-    if (u == null) return false;
-    final hash = await _secrets.read(StateMigration.pinSecretKey(u.id));
-    if (hash == null || hash.isEmpty) return false;
-    return PasswordHasher.verify(pin, hash);
+  bool get isPinLocked {
+    final until = user?.pinLockedUntil;
+    if (until == null) return false;
+    return _now().isBefore(until);
   }
 
-  Future<void> setPin(String newPin) async {
+  Duration get pinLockRemaining {
+    final until = user?.pinLockedUntil;
+    if (until == null) return Duration.zero;
+    final diff = until.difference(_now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  void _replaceActiveUser(UserProfile updated) {
+    user = updated;
+    final idx = registeredUsers.indexWhere((x) => x.id == updated.id);
+    if (idx >= 0) registeredUsers[idx] = updated;
+  }
+
+  /// Verifies a 6-digit transaction PIN with 3-attempt lockout protection.
+  /// Never logs or exposes the PIN.
+  Future<PinVerifyResult> verifyPinDetailed(String pin) async {
+    var u = user;
+    if (u == null) {
+      return const PinVerifyResult(
+        success: false,
+        errorCode: 'unauthenticated',
+      );
+    }
+
+    // Check active lockout; auto-clear if lock window has elapsed
+    if (u.pinLockedUntil != null) {
+      if (_now().isBefore(u.pinLockedUntil!)) {
+        return PinVerifyResult(
+          success: false,
+          locked: true,
+          attemptsRemaining: 0,
+          lockRemaining: u.pinLockedUntil!.difference(_now()),
+          errorCode: 'locked',
+        );
+      }
+      u = u.copyWith(failedPinAttempts: 0, clearPinLock: true);
+      _replaceActiveUser(u);
+    }
+
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      return PinVerifyResult(
+        success: false,
+        attemptsRemaining: maxPinAttempts - u.failedPinAttempts,
+        errorCode: 'invalid_length',
+      );
+    }
+
+    final hash = await _secrets.read(StateMigration.pinSecretKey(u.id));
+    final matched =
+        hash != null && hash.isNotEmpty && PasswordHasher.verify(pin, hash);
+    if (matched) {
+      if (u.failedPinAttempts != 0 || u.pinLockedUntil != null) {
+        _replaceActiveUser(
+          u.copyWith(failedPinAttempts: 0, clearPinLock: true),
+        );
+        await _persist();
+        notifyListeners();
+      }
+      return const PinVerifyResult(
+        success: true,
+        attemptsRemaining: maxPinAttempts,
+      );
+    }
+
+    final nextFailed = u.failedPinAttempts + 1;
+    if (nextFailed >= maxPinAttempts) {
+      final lockUntil = _now().add(pinLockDuration);
+      _replaceActiveUser(
+        u.copyWith(
+          failedPinAttempts: nextFailed,
+          pinLockedUntil: lockUntil,
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return PinVerifyResult(
+        success: false,
+        locked: true,
+        attemptsRemaining: 0,
+        lockRemaining: pinLockDuration,
+        errorCode: 'locked',
+      );
+    }
+
+    _replaceActiveUser(u.copyWith(failedPinAttempts: nextFailed));
+    await _persist();
+    notifyListeners();
+    return PinVerifyResult(
+      success: false,
+      locked: false,
+      attemptsRemaining: maxPinAttempts - nextFailed,
+      errorCode: 'invalid_pin',
+    );
+  }
+
+  Future<bool> verifyPin(String pin) async =>
+      (await verifyPinDetailed(pin)).success;
+
+  /// Sets a new 6-digit transaction PIN (PBKDF2 hashed in [SecretStorage]).
+  /// Returns `false` if [newPin] is not exactly 6 digits.
+  Future<bool> setPin(String newPin) async {
     final u = user;
-    if (u == null || newPin.isEmpty) return;
+    if (u == null || !RegExp(r'^\d{6}$').hasMatch(newPin)) return false;
     await _secrets.write(
       StateMigration.pinSecretKey(u.id),
       PasswordHasher.hash(newPin),
     );
-    user = u.copyWith(requiresPinReset: false);
-    final idx = registeredUsers.indexWhere((x) => x.id == u.id);
-    if (idx >= 0) registeredUsers[idx] = user!;
+    _replaceActiveUser(
+      u.copyWith(
+        requiresPinReset: false,
+        failedPinAttempts: 0,
+        clearPinLock: true,
+      ),
+    );
     await _persist();
     notifyListeners();
+    return true;
+  }
+
+  // ---- Optional Biometrics (behind BiometricAuthService) ----
+
+  Future<bool> toggleBiometrics(
+    bool enabled, {
+    required String reason,
+  }) async {
+    if (!enabled) {
+      biometricsEnabled = false;
+      await _persist();
+      notifyListeners();
+      return true;
+    }
+    final available = await _biometrics.isAvailable();
+    if (!available) return false;
+    final ok = await _biometrics.authenticate(reason: reason);
+    if (!ok) return false;
+    biometricsEnabled = true;
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> authenticateWithBiometrics({required String reason}) async {
+    if (!isAuthenticated || !biometricsEnabled || isPinLocked) return false;
+    final available = await _biometrics.isAvailable();
+    if (!available) return false;
+    final ok = await _biometrics.authenticate(reason: reason);
+    if (ok) recordUserActivity();
+    return ok;
+  }
+
+  @override
+  void dispose() {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    super.dispose();
   }
 
   // ---- Currency & Ledger Operations (atomic, centimes, idempotent) ----

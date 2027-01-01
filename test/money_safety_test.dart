@@ -308,11 +308,11 @@ void main() {
       expect(await store.login('amina@finease.dz', 'WrongPassword'), isNotNull);
       expect(await store.login('amina@finease.dz', 'Secret99!'), isNull);
 
-      // User sets a new PIN -> requiresPinReset becomes false & new PIN verifies
-      await store.setPin('9876');
+      // User sets a new 6-digit PIN -> requiresPinReset becomes false & new PIN verifies
+      expect(await store.setPin('987654'), isTrue);
       expect(store.requiresPinReset, isFalse);
-      expect(await store.verifyPin('9876'), isTrue);
-      expect(await store.verifyPin('5678'), isFalse);
+      expect(await store.verifyPin('987654'), isTrue);
+      expect(await store.verifyPin('567890'), isFalse);
     });
   });
 
@@ -351,7 +351,7 @@ void main() {
         ..draftLastName = 'Haddad'
         ..draftPhone = '+213 661 22 33 44'
         ..draftPassword = 'KarimPass1!'
-        ..draftPasscode = '4321';
+        ..draftPasscode = '432109';
       await store.completeRegistration(startWithStarterFunds: false);
 
       expect(store.user!.identityVerified, isFalse);
