@@ -2457,6 +2457,101 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- Beneficiaries (Contacts), Notifications & Change 6-digit PIN ----
+
+  Future<PinVerifyResult> changePin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    if (!RegExp(r'^\d{6}$').hasMatch(newPin)) {
+      return const PinVerifyResult(
+        success: false,
+        errorCode: 'invalid_new_pin',
+      );
+    }
+    final check = await verifyPinDetailed(currentPin);
+    if (!check.success) return check;
+    final ok = await setPin(newPin);
+    return PinVerifyResult(
+      success: ok,
+      errorCode: ok ? null : 'pin_update_failed',
+    );
+  }
+
+  Future<Contact?> addContact({
+    required String name,
+    required String accountNumber,
+    String? bank,
+  }) async {
+    final vault = _activeVault;
+    final trimmedName = name.trim();
+    final trimmedAcc = accountNumber.trim();
+    if (vault == null || trimmedName.isEmpty || trimmedAcc.isEmpty) return null;
+    final contact = Contact(
+      id: _uuid.v4(),
+      name: trimmedName,
+      accountNumber: trimmedAcc,
+      bank: bank?.trim().isNotEmpty == true ? bank!.trim() : 'Finease Demo',
+    );
+    vault.contacts.insert(0, contact);
+    await _persist();
+    notifyListeners();
+    return contact;
+  }
+
+  Future<bool> updateContact({
+    required String id,
+    required String name,
+    required String accountNumber,
+    String? bank,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.contacts.indexWhere((c) => c.id == id);
+    if (idx < 0) return false;
+    final trimmedName = name.trim();
+    final trimmedAcc = accountNumber.trim();
+    if (trimmedName.isEmpty || trimmedAcc.isEmpty) return false;
+    vault.contacts[idx] = Contact(
+      id: id,
+      name: trimmedName,
+      accountNumber: trimmedAcc,
+      bank: bank?.trim().isNotEmpty == true ? bank!.trim() : vault.contacts[idx].bank,
+    );
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> deleteContact(String id) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final before = vault.contacts.length;
+    vault.contacts.removeWhere((c) => c.id == id);
+    if (vault.contacts.length == before) return false;
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.notifications.indexWhere((n) => n.id == id);
+    if (idx < 0 || vault.notifications[idx].read) return;
+    vault.notifications[idx] = vault.notifications[idx].copyWith(read: true);
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> clearReadNotifications() async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    vault.notifications.removeWhere((n) => n.read);
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> markAllNotificationsRead() async {
     final vault = _activeVault;
     if (vault == null) return;

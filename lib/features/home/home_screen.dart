@@ -15,6 +15,7 @@ import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../cards/order_physical_card_screen.dart';
 import '../exchange/exchange_screen.dart';
+import '../notifications/notifications_screen.dart';
 import '../topup/topup_screen.dart';
 import '../transfer/transfer_form_screen.dart';
 import '../wallet/transaction_history_screen.dart';
@@ -113,8 +114,11 @@ class _HomeScreenState extends State<HomeScreen> {
                           clipBehavior: Clip.none,
                           children: [
                             IconButton(
-                              onPressed: () =>
-                                  _showNotificationsSheet(context, store),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const NotificationsScreen(),
+                                ),
+                              ),
                               icon: SvgPicture.asset(
                                 'assets/figma/common/ic_notification.svg',
                                 width: 24,
@@ -847,73 +851,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  void _showNotificationsSheet(BuildContext context, AppStore store) {
-    store.markAllNotificationsRead();
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.6,
-        maxChildSize: 0.9,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.stroke,
-                borderRadius: BorderRadius.circular(100),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Notifications', style: AppText.title2),
-              ),
-            ),
-            Expanded(
-              child: store.notifications.isEmpty
-                  ? const Center(
-                      child: Text('No notifications yet', style: AppText.footnote),
-                    )
-                  : ListView.separated(
-                      controller: scrollCtrl,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: store.notifications.length,
-                      separatorBuilder: (_, _) => const Divider(),
-                      itemBuilder: (_, i) {
-                        final n = store.notifications[i];
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: const BoxDecoration(
-                              color: AppColors.primaryLight,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.notifications_none_rounded,
-                                color: AppColors.primary, size: 20),
-                          ),
-                          title: Text(n.title, style: AppText.subheadingSemibold),
-                          subtitle: Text(n.body, style: AppText.footnote),
-                          trailing: Text(
-                            DateFormat('MMM d').format(n.date),
-                            style: AppText.caption1,
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ],
         ),
       ),
     );

@@ -11,6 +11,7 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../kyc/kyc_screen.dart';
+import 'help_screen.dart';
 import '../wallet/transaction_history_screen.dart';
 
 /// Profile screen faithfully matching Figma `Profile Screen` (`188:12566`),
@@ -166,10 +167,8 @@ class ProfileScreen extends StatelessWidget {
                   icon: Icons.help_outline_rounded,
                   title: context.tr('help_support'),
                   subtitle: '24/7 FinEase',
-                  onTap: () => _showInfoDialog(
-                    context,
-                    context.tr('help_support'),
-                    'support@finease.app',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const HelpScreen()),
                   ),
                 ),
               ],
@@ -397,6 +396,27 @@ class ProfileScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.pin_outlined,
+                    color: AppColors.primary,
+                  ),
+                  title: Text(
+                    ctx.tr('change_pin_title'),
+                    style: AppText.subheadingSemibold,
+                  ),
+                  subtitle: Text(
+                    ctx.tr('change_pin_sub'),
+                    style: AppText.caption1,
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _showChangePinSheet(context, s);
+                  },
+                ),
                 const SizedBox(height: 12),
                 SecondaryButton(
                   label: ctx.tr('reset_demo'),
@@ -417,6 +437,99 @@ class ProfileScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  void _showChangePinSheet(BuildContext context, AppStore store) {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? error;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(ctx.tr('change_pin_title'), style: AppText.title2),
+                const SizedBox(height: 12),
+                FinEaseInput(
+                  label: ctx.tr('change_pin_current'),
+                  hint: '••••••',
+                  controller: currentCtrl,
+                  keyboardType: TextInputType.number,
+                  obscureText: true,
+                  errorText: error,
+                ),
+                const SizedBox(height: 10),
+                FinEaseInput(
+                  label: ctx.tr('change_pin_new'),
+                  hint: '••••••',
+                  controller: newCtrl,
+                  keyboardType: TextInputType.number,
+                  obscureText: true,
+                ),
+                const SizedBox(height: 10),
+                FinEaseInput(
+                  label: ctx.tr('change_pin_confirm'),
+                  hint: '••••••',
+                  controller: confirmCtrl,
+                  keyboardType: TextInputType.number,
+                  obscureText: true,
+                ),
+                const SizedBox(height: 16),
+                PrimaryButton(
+                  label: ctx.tr('save'),
+                  onPressed: () async {
+                    final nextPin = newCtrl.text.trim();
+                    if (!RegExp(r'^\d{6}$').hasMatch(nextPin)) {
+                      setSheet(() => error = ctx.tr('change_pin_6_digits'));
+                      return;
+                    }
+                    if (nextPin != confirmCtrl.text.trim()) {
+                      setSheet(() => error = ctx.tr('change_pin_mismatch'));
+                      return;
+                    }
+                    final res = await store.changePin(
+                      currentPin: currentCtrl.text.trim(),
+                      newPin: nextPin,
+                    );
+                    if (!ctx.mounted) return;
+                    if (!res.success) {
+                      setSheet(
+                        () => error = res.locked
+                            ? ctx.tr('pin_locked_msg')
+                            : ctx.tr('change_pin_wrong'),
+                      );
+                      return;
+                    }
+                    Navigator.of(ctx).pop();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(context.tr('change_pin_success'))),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      currentCtrl.dispose();
+      newCtrl.dispose();
+      confirmCtrl.dispose();
+    });
   }
 
   void _showInfoDialog(BuildContext context, String title, String body) {
