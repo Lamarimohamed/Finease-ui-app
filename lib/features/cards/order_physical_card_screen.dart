@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
-import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 
 /// Physical Card ordering flow matching Figma (`72:15040`, `85:5609`).

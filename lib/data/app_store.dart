@@ -11,6 +11,7 @@ import '../core/security/password_hasher.dart';
 import '../features/wallet/transaction_filter.dart';
 import '../services/algeria_bills_service.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/card_tokenization_service.dart';
 import '../services/deposit_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
@@ -31,18 +32,28 @@ export '../services/algeria_bills_service.dart'
         MockAlgeriaBillsService,
         TelecomServiceType,
         TelecomSubscriberInfo;
+export '../services/card_tokenization_service.dart'
+    show
+        CardTokenizationService,
+        MockCardTokenizationService,
+        TokenizedCardResult;
 export '../services/deposit_service.dart' show DepositService, MockDepositService;
 export '../services/phone_topup_service.dart'
     show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
 export 'models.dart'
     show
         AppNotification,
+        CardKind,
+        CardNetwork,
+        CardOrderStatus,
+        CardStatus,
         DepositMethod,
         DepositRequest,
         DepositStatus,
         KycDocumentType,
         KycStatus,
         KycSubmission,
+        PaymentCard,
         PinVerifyResult,
         ScheduledDeposit;
 export '../services/media_picker_service.dart'
@@ -78,6 +89,7 @@ class AppStore extends ChangeNotifier {
   final AlgeriaBillsService _billsService;
   final PhoneTopUpService _phoneTopUpService;
   final DepositService _depositService;
+  final CardTokenizationService _cardTokenization;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -91,6 +103,7 @@ class AppStore extends ChangeNotifier {
     AlgeriaBillsService? billsService,
     PhoneTopUpService? phoneTopUpService,
     DepositService? depositService,
+    CardTokenizationService? cardTokenization,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -102,6 +115,8 @@ class AppStore extends ChangeNotifier {
         _billsService = billsService ?? const MockAlgeriaBillsService(),
         _phoneTopUpService = phoneTopUpService ?? const MockPhoneTopUpService(),
         _depositService = depositService ?? MockDepositService(now: now),
+        _cardTokenization =
+            cardTokenization ?? MockCardTokenizationService(now: now),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -109,6 +124,7 @@ class AppStore extends ChangeNotifier {
   bool get isDemoOtp => _otpService.isDemo;
   bool get isDemoBiometrics => _biometrics.isDemo;
   bool get isDemoKyc => _kycService.isDemo;
+  bool get isDemoCardTokenization => _cardTokenization.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -1485,12 +1501,21 @@ class AppStore extends ChangeNotifier {
 
   // ---- Cards (tokenized only, never full PAN/CVV) ----
 
+  /// Usable cards (active or ordered; excludes frozen and lost cards).
+  List<PaymentCard> get usablePaymentCards =>
+      cards.where((c) => c.isUsable).toList(growable: false);
+
+  /// Linked external cards (Edahabia, CIB, Visa).
+  List<PaymentCard> get linkedCards =>
+      cards.where((c) => c.isLinked).toList(growable: false);
+
   Future<void> toggleFreezeCard(String cardId) async {
     final vault = _activeVault;
     if (vault == null) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) return;
     final current = vault.cards[idx];
+    if (current.isLost) return; // Lost cards are permanently blocked
     vault.cards[idx] = current.copyWith(
       status: current.isFrozen ? CardStatus.active : CardStatus.frozen,
     );
@@ -1502,7 +1527,7 @@ class AppStore extends ChangeNotifier {
     final vault = _activeVault;
     if (vault == null || newLimitCentimes <= 0) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
-    if (idx < 0) return;
+    if (idx < 0 || vault.cards[idx].isLost) return;
     vault.cards[idx] =
         vault.cards[idx].copyWith(monthlyLimitCentimes: newLimitCentimes);
     await _persist();
@@ -1518,7 +1543,7 @@ class AppStore extends ChangeNotifier {
     final vault = _activeVault;
     if (vault == null) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
-    if (idx < 0) return;
+    if (idx < 0 || vault.cards[idx].isLost) return;
     vault.cards[idx] = vault.cards[idx].copyWith(
       onlinePayments: onlinePayments,
       contactless: contactless,
@@ -1538,6 +1563,7 @@ class AppStore extends ChangeNotifier {
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.physical,
+      network: CardNetwork.finease,
       holder: user?.fullName ?? 'John Doe',
       token: 'tok_fin_${_uuid.v4()}',
       last4: last4,
@@ -1545,6 +1571,8 @@ class AppStore extends ChangeNotifier {
       status: CardStatus.active,
       monthlyLimitCentimes: 1000000, // 10,000.00
       deliveryAddress: deliveryAddress,
+      orderStatus: CardOrderStatus.ordered,
+      orderedAt: _now(),
     );
     vault.cards.add(card);
     vault.notifications.insert(
@@ -1553,12 +1581,171 @@ class AppStore extends ChangeNotifier {
         id: _uuid.v4(),
         title: 'Physical card ordered',
         body: 'Your physical Finease card is on the way to $deliveryAddress.',
-        date: DateTime.now(),
+        date: _now(),
       ),
     );
     await _persist();
     notifyListeners();
     return card;
+  }
+
+  /// Demo delivery tracker: advances a physical card order one step forward
+  /// (`ordered -> producing -> shipped -> delivered`).
+  Future<CardOrderStatus?> advancePhysicalCardOrderStatus(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return null;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return null;
+    final current = vault.cards[idx];
+    if (current.kind != CardKind.physical || current.isLost) return null;
+    final next = switch (current.orderStatus) {
+      CardOrderStatus.none => CardOrderStatus.ordered,
+      CardOrderStatus.ordered => CardOrderStatus.producing,
+      CardOrderStatus.producing => CardOrderStatus.shipped,
+      CardOrderStatus.shipped => CardOrderStatus.delivered,
+      CardOrderStatus.delivered => CardOrderStatus.delivered,
+    };
+    if (next == current.orderStatus) return next;
+    vault.cards[idx] = current.copyWith(orderStatus: next);
+    final statusLabel = switch (next) {
+      CardOrderStatus.ordered => 'Ordered',
+      CardOrderStatus.producing => 'In production',
+      CardOrderStatus.shipped => 'Shipped',
+      CardOrderStatus.delivered => 'Delivered',
+      CardOrderStatus.none => 'Ordered',
+    };
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Physical card status updated',
+        body: 'Card •••• ${current.safeLast4}: $statusLabel (Demo).',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return next;
+  }
+
+  /// Permanently marks a card as lost/stolen and disables all payment channels.
+  Future<bool> reportCardLost(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return false;
+    final current = vault.cards[idx];
+    if (current.isLost) return true;
+    vault.cards[idx] = current.copyWith(
+      status: CardStatus.lost,
+      onlinePayments: false,
+      contactless: false,
+      atmWithdrawals: false,
+      isDefault: false,
+    );
+    // If this was the default card, promote the first remaining usable card
+    if (current.isDefault) {
+      final replacementIdx = vault.cards.indexWhere((c) => c.isUsable);
+      if (replacementIdx >= 0) {
+        vault.cards[replacementIdx] =
+            vault.cards[replacementIdx].copyWith(isDefault: true);
+      }
+    }
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Card reported lost',
+        body:
+            '${current.displayName} (•••• ${current.safeLast4}) has been permanently blocked.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Requests a mock OTP challenge before linking an Edahabia, CIB, or Visa card.
+  Future<OtpChallenge?> requestCardLinkOtp() async {
+    final u = user;
+    if (u == null) return null;
+    final phone = u.phone.isNotEmpty ? u.phone : '+213555234567';
+    return _otpService.sendOtp(phone);
+  }
+
+  /// Verifies OTP, tokenizes an external card (discarding PAN & CVV), and saves
+  /// ONLY the opaque token, last 4 digits, expiry, network, bank, and nickname.
+  Future<({bool success, PaymentCard? card, String? errorCode})>
+      linkExternalCard({
+    required CardNetwork network,
+    required String bankName,
+    required String rawNumberOrLast4,
+    required String expiry,
+    String? cvv,
+    String? nickname,
+    required String challengeId,
+    required String otpCode,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return (success: false, card: null, errorCode: 'unauthenticated');
+    }
+    final otpResult = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: otpCode,
+    );
+    if (!otpResult.success) {
+      return (
+        success: false,
+        card: null,
+        errorCode: otpResult.errorCode ?? 'otp_invalid',
+      );
+    }
+    final tok = await _cardTokenization.tokenize(
+      network: network,
+      bankName: bankName,
+      rawNumberOrLast4: rawNumberOrLast4,
+      expiry: expiry,
+      cvv: cvv,
+    );
+    if (!tok.success || tok.token == null || tok.last4 == null) {
+      return (
+        success: false,
+        card: null,
+        errorCode: tok.errorCode ?? 'tokenization_failed',
+      );
+    }
+    final hasAnyDefault = vault.cards.any((c) => c.isDefault && c.isUsable);
+    final card = PaymentCard(
+      id: _uuid.v4(),
+      kind: CardKind.linked,
+      network: network,
+      holder: u.fullName,
+      token: tok.token!,
+      last4: tok.last4!,
+      expiry: tok.expiry!,
+      status: CardStatus.active,
+      monthlyLimitCentimes: 2000000, // 20,000.00
+      bankName: bankName.trim(),
+      nickname: nickname?.trim().isNotEmpty == true ? nickname!.trim() : null,
+      isDefault: !hasAnyDefault,
+    );
+    vault.cards.add(card);
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Card linked (Demo)',
+        body:
+            '${card.networkLabel} • ${card.bankName ?? ''} (•••• ${card.safeLast4}) added to your wallet.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return (success: true, card: card, errorCode: null);
   }
 
   Future<PaymentCard?> createVirtualCard() async {
@@ -1569,6 +1756,7 @@ class AppStore extends ChangeNotifier {
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.virtual,
+      network: CardNetwork.finease,
       holder: user?.fullName ?? 'John Doe',
       token: 'tok_fin_${_uuid.v4()}',
       last4: last4,
@@ -1585,7 +1773,16 @@ class AppStore extends ChangeNotifier {
   Future<void> deleteCard(String cardId) async {
     final vault = _activeVault;
     if (vault == null) return;
+    final removedWasDefault =
+        vault.cards.any((c) => c.id == cardId && c.isDefault);
     vault.cards.removeWhere((c) => c.id == cardId);
+    if (removedWasDefault) {
+      final replacementIdx = vault.cards.indexWhere((c) => c.isUsable);
+      if (replacementIdx >= 0) {
+        vault.cards[replacementIdx] =
+            vault.cards[replacementIdx].copyWith(isDefault: true);
+      }
+    }
     await _persist();
     notifyListeners();
   }

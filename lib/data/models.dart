@@ -209,17 +209,24 @@ class Contact {
       );
 }
 
-enum CardKind { virtual, physical }
+enum CardKind { virtual, physical, linked }
 
-enum CardStatus { active, ordered, frozen }
+/// Text-only card network/type classification (never renders third-party logos).
+enum CardNetwork { finease, edahabia, cib, visa }
 
-/// Tokenized Finease payment card.
+enum CardStatus { active, ordered, frozen, lost }
+
+/// Delivery tracking lifecycle for ordered physical Finease cards.
+enum CardOrderStatus { none, ordered, producing, shipped, delivered }
+
+/// Tokenized payment card (Finease virtual/physical or linked Edahabia/CIB/Visa).
 ///
 /// SECURITY: Never stores full card numbers (PAN) or CVV. Only an opaque
 /// [token], sanitized 4-digit [last4], and [expiry] are kept.
 class PaymentCard {
   final String id;
   final CardKind kind;
+  final CardNetwork network;
   final String holder;
   final String token; // opaque mock token, never a PAN
   final String last4; // guaranteed <= 4 safe trailing digits
@@ -231,10 +238,16 @@ class PaymentCard {
   final bool contactless;
   final bool atmWithdrawals;
   final String? deliveryAddress;
+  final String? bankName;
+  final String? nickname;
+  final bool isDefault;
+  final CardOrderStatus orderStatus;
+  final DateTime? orderedAt;
 
   const PaymentCard({
     required this.id,
     required this.kind,
+    this.network = CardNetwork.finease,
     required this.holder,
     required this.token,
     required this.last4,
@@ -246,6 +259,11 @@ class PaymentCard {
     this.contactless = true,
     this.atmWithdrawals = true,
     this.deliveryAddress,
+    this.bankName,
+    this.nickname,
+    this.isDefault = false,
+    this.orderStatus = CardOrderStatus.none,
+    this.orderedAt,
   });
 
   /// Safely extracts up to 4 trailing digits without throwing RangeError.
@@ -257,8 +275,32 @@ class PaymentCard {
   }
 
   bool get isFrozen => status == CardStatus.frozen;
+  bool get isLost => status == CardStatus.lost;
+  bool get isLinked => kind == CardKind.linked;
+  bool get isUsable => status == CardStatus.active || status == CardStatus.ordered;
   String get safeLast4 => sanitizeLast4(last4);
   String get maskedNumber => '•••• •••• •••• $safeLast4';
+
+  /// Text-only network badge (no third-party logos).
+  String get networkLabel => switch (network) {
+        CardNetwork.finease => 'Finease',
+        CardNetwork.edahabia => 'EDAHABIA',
+        CardNetwork.cib => 'CIB',
+        CardNetwork.visa => 'VISA',
+      };
+
+  String get displayName {
+    if (nickname != null && nickname!.trim().isNotEmpty) {
+      return nickname!.trim();
+    }
+    if (isLinked) {
+      final issuer = (bankName != null && bankName!.trim().isNotEmpty)
+          ? ' • ${bankName!.trim()}'
+          : '';
+      return '$networkLabel$issuer';
+    }
+    return kind == CardKind.physical ? 'Finease Physical' : 'Finease Virtual';
+  }
 
   PaymentCard copyWith({
     CardStatus? status,
@@ -268,10 +310,17 @@ class PaymentCard {
     bool? contactless,
     bool? atmWithdrawals,
     String? holder,
+    String? bankName,
+    String? nickname,
+    bool clearNickname = false,
+    bool? isDefault,
+    CardOrderStatus? orderStatus,
+    DateTime? orderedAt,
   }) =>
       PaymentCard(
         id: id,
         kind: kind,
+        network: network,
         holder: holder ?? this.holder,
         token: token,
         last4: safeLast4,
@@ -284,11 +333,17 @@ class PaymentCard {
         contactless: contactless ?? this.contactless,
         atmWithdrawals: atmWithdrawals ?? this.atmWithdrawals,
         deliveryAddress: deliveryAddress,
+        bankName: bankName ?? this.bankName,
+        nickname: clearNickname ? null : (nickname ?? this.nickname),
+        isDefault: isDefault ?? this.isDefault,
+        orderStatus: orderStatus ?? this.orderStatus,
+        orderedAt: orderedAt ?? this.orderedAt,
       );
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'kind': kind.name,
+        'network': network.name,
         'holder': holder,
         'token': token,
         'last4': safeLast4,
@@ -300,22 +355,47 @@ class PaymentCard {
         'contactless': contactless,
         'atmWithdrawals': atmWithdrawals,
         'deliveryAddress': deliveryAddress,
+        'bankName': bankName,
+        'nickname': nickname,
+        'isDefault': isDefault,
+        'orderStatus': orderStatus.name,
+        'orderedAt': orderedAt?.toIso8601String(),
       };
 
   factory PaymentCard.fromJson(Map<String, dynamic> j) => PaymentCard(
         id: j['id'] as String,
-        kind: CardKind.values.byName(j['kind'] as String),
+        kind: CardKind.values.firstWhere(
+          (e) => e.name == j['kind'],
+          orElse: () => CardKind.virtual,
+        ),
+        network: CardNetwork.values.firstWhere(
+          (e) => e.name == j['network'],
+          orElse: () => CardNetwork.finease,
+        ),
         holder: j['holder'] as String,
         token: (j['token'] as String?) ?? 'tok_fin_${j['id']}',
         last4: sanitizeLast4(j['last4'] as String?),
         expiry: j['expiry'] as String,
-        status: CardStatus.values.byName(j['status'] as String),
+        status: CardStatus.values.firstWhere(
+          (e) => e.name == j['status'],
+          orElse: () => CardStatus.active,
+        ),
         monthlyLimitCentimes: (j['monthlyLimitCentimes'] as int),
         spentThisMonthCentimes: (j['spentThisMonthCentimes'] as int?) ?? 0,
         onlinePayments: (j['onlinePayments'] as bool?) ?? true,
         contactless: (j['contactless'] as bool?) ?? true,
         atmWithdrawals: (j['atmWithdrawals'] as bool?) ?? true,
         deliveryAddress: j['deliveryAddress'] as String?,
+        bankName: j['bankName'] as String?,
+        nickname: j['nickname'] as String?,
+        isDefault: (j['isDefault'] as bool?) ?? false,
+        orderStatus: CardOrderStatus.values.firstWhere(
+          (e) => e.name == j['orderStatus'],
+          orElse: () => CardOrderStatus.none,
+        ),
+        orderedAt: j['orderedAt'] != null
+            ? DateTime.tryParse(j['orderedAt'] as String)
+            : null,
       );
 }
 

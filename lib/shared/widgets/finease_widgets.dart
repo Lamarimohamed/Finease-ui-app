@@ -450,13 +450,27 @@ class FinEaseCardWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isPhysical = card.kind == CardKind.physical;
+    final isLinked = card.kind == CardKind.linked;
     final gradient = isPhysical
         ? const LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [Color(0xFF0C2527), Color(0xFF1F3B3D), Color(0xFF2D5959)],
           )
-        : AppColors.cardGradient;
+        : isLinked
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF1C3D40), Color(0xFF245456), Color(0xFF2B6F71)],
+              )
+            : AppColors.cardGradient;
+
+    final topRightMark = isLinked ? card.networkLabel : 'Finease';
+    final cardTypeSubtitle = isLinked
+        ? (card.bankName?.isNotEmpty == true
+            ? card.bankName!.toUpperCase()
+            : card.networkLabel)
+        : (isPhysical ? 'PHYSICAL CARD' : 'VIRTUAL CARD');
 
     if (mini) {
       return Container(
@@ -494,9 +508,9 @@ class FinEaseCardWidget extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'FinEase',
-                        style: TextStyle(
+                      Text(
+                        isLinked ? card.networkLabel : 'FinEase',
+                        style: const TextStyle(
                           fontFamily: 'Satoshi',
                           fontSize: 5.5,
                           fontWeight: FontWeight.w700,
@@ -504,13 +518,13 @@ class FinEaseCardWidget extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 2),
-                      const Flexible(
+                      Flexible(
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: AlignmentDirectional.centerEnd,
                           child: Text(
-                            'Finease',
-                            style: TextStyle(
+                            topRightMark,
+                            style: const TextStyle(
                               fontFamily: 'Satoshi',
                               fontSize: 4.5,
                               fontWeight: FontWeight.w700,
@@ -535,7 +549,11 @@ class FinEaseCardWidget extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        card.holder,
+                        card.nickname?.isNotEmpty == true
+                            ? card.nickname!
+                            : card.holder,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Satoshi',
                           fontSize: 4,
@@ -604,35 +622,45 @@ class FinEaseCardWidget extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          const Text(
-                            'FinEase',
-                            style: TextStyle(
-                              fontFamily: 'Satoshi',
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              letterSpacing: 0.3,
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                card.nickname?.isNotEmpty == true
+                                    ? card.nickname!
+                                    : (isLinked ? card.networkLabel : 'FinEase'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: 'Satoshi',
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          SvgPicture.asset(
-                            'assets/figma/common/contactless.svg',
-                            width: 18,
-                            height: 18,
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            SvgPicture.asset(
+                              'assets/figma/common/contactless.svg',
+                              width: 18,
+                              height: 18,
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(
-                        width: 52,
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 64,
                         height: 17,
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
                           child: Text(
-                            'Finease',
-                            style: TextStyle(
+                            topRightMark,
+                            style: const TextStyle(
                               fontFamily: 'Satoshi',
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
@@ -662,31 +690,38 @@ class FinEaseCardWidget extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isPhysical ? 'PHYSICAL CARD' : 'VIRTUAL CARD',
-                                style: const TextStyle(
-                                  fontFamily: 'GeneralSans',
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white70,
-                                  letterSpacing: 0.8,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  cardTypeSubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'GeneralSans',
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white70,
+                                    letterSpacing: 0.8,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                card.holder,
-                                style: const TextStyle(
-                                  fontFamily: 'Satoshi',
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
+                                const SizedBox(height: 2),
+                                Text(
+                                  card.holder,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Satoshi',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Row(
                             children: [
                               const Column(
@@ -753,6 +788,44 @@ class FinEaseCardWidget extends StatelessWidget {
                         const SizedBox(width: 6),
                         Text(
                           context.tr('card_frozen'),
+                          style: const TextStyle(
+                            fontFamily: 'GeneralSans',
+                            fontFamilyFallback: ['ArabicSans'],
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (card.isLost)
+              Positioned.fill(
+                child: Container(
+                  color: const Color(0xCC0C2527),
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.report_problem_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          context.tr('card_lost_badge'),
                           style: const TextStyle(
                             fontFamily: 'GeneralSans',
                             fontFamilyFallback: ['ArabicSans'],

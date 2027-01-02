@@ -10,6 +10,7 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../home/home_screen.dart';
+import 'link_card_screen.dart';
 import 'order_physical_card_screen.dart';
 
 /// Cards hub faithfully implementing Figma:
@@ -316,6 +317,76 @@ class _CardsScreenState extends State<CardsScreen> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ),
+
+              // Physical card delivery tracking stepper (when ordered)
+              if (activeCard.kind == CardKind.physical &&
+                  activeCard.orderStatus != CardOrderStatus.none)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                    child: _OrderStatusTrackerCard(
+                      card: activeCard,
+                      onAdvance: () =>
+                          store.advancePhysicalCardOrderStatus(activeCard.id),
+                    ),
+                  ),
+                ),
+
+              // Structured Card Services panel (real icons, FinEase card surface)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr('card_services_section'),
+                        style: AppText.footnoteSemibold,
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        color: AppColors.white,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: const BorderSide(color: AppColors.stroke),
+                        ),
+                        child: ListTile(
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: const BoxDecoration(
+                              color: AppColors.primaryLight,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.add_card_rounded,
+                              color: AppColors.primary,
+                              size: 20,
+                            ),
+                          ),
+                          title: Text(
+                            context.tr('card_link_title'),
+                            style: AppText.subheadingSemibold,
+                          ),
+                          subtitle: Text(
+                            store.linkedCards.isEmpty
+                                ? context.tr('card_link_sub')
+                                : '${store.linkedCards.length} • ${context.tr('card_link_sub')}',
+                            style: AppText.caption1,
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const LinkCardScreen(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -660,11 +731,199 @@ class _CopyableDetail extends StatelessWidget {
   }
 }
 
+class _OrderStatusTrackerCard extends StatelessWidget {
+  final PaymentCard card;
+  final VoidCallback onAdvance;
+
+  const _OrderStatusTrackerCard({
+    required this.card,
+    required this.onAdvance,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final stages = <(CardOrderStatus, String, IconData)>[
+      (
+        CardOrderStatus.ordered,
+        context.tr('card_order_ordered'),
+        Icons.receipt_long_rounded,
+      ),
+      (
+        CardOrderStatus.producing,
+        context.tr('card_order_producing'),
+        Icons.precision_manufacturing_outlined,
+      ),
+      (
+        CardOrderStatus.shipped,
+        context.tr('card_order_shipped'),
+        Icons.local_shipping_outlined,
+      ),
+      (
+        CardOrderStatus.delivered,
+        context.tr('card_order_delivered'),
+        Icons.check_circle_rounded,
+      ),
+    ];
+    final currentIdx = stages
+        .indexWhere((s) => s.$1 == card.orderStatus)
+        .clamp(0, stages.length - 1);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.local_shipping_outlined,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('card_order_tracking_title'),
+                  style: AppText.footnoteSemibold,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          if (card.deliveryAddress != null &&
+              card.deliveryAddress!.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              card.deliveryAddress!,
+              style: AppText.caption1,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: List.generate(stages.length, (i) {
+              final reached = i <= currentIdx;
+              final stage = stages[i];
+              return Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: reached
+                            ? AppColors.primary
+                            : AppColors.background,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: reached
+                              ? AppColors.primary
+                              : AppColors.stroke,
+                        ),
+                      ),
+                      child: Icon(
+                        stage.$3,
+                        size: 15,
+                        color: reached ? AppColors.white : AppColors.body,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      stage.$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: AppText.caption1.copyWith(
+                        fontSize: 10,
+                        color: reached ? AppColors.primary : AppColors.body,
+                        fontWeight:
+                            reached ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ),
+          if (card.orderStatus != CardOrderStatus.delivered && !card.isLost) ...[
+            const SizedBox(height: 12),
+            SecondaryButton(
+              height: 40,
+              label: context.tr('card_order_advance_demo'),
+              leading: const Icon(
+                Icons.fast_forward_rounded,
+                size: 16,
+                color: AppColors.primary,
+              ),
+              onPressed: onAdvance,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Card Management screen matching Figma `Card settings Screen` (`177:10173`).
 class CardManagementScreen extends StatelessWidget {
   final String cardId;
 
   const CardManagementScreen({super.key, required this.cardId});
+
+  Future<void> _confirmAndReportLost(
+    BuildContext context,
+    AppStore store,
+    PaymentCard card,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(context.tr('card_report_lost')),
+        content: Text(context.tr('card_report_lost_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(context.tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              context.tr('card_report_lost'),
+              style: const TextStyle(color: AppColors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final pinOk = await showPasscodeVerificationSheet(
+      context,
+      onVerifyDetailed: store.verifyPinDetailed,
+      onSetNewPin: store.setPin,
+      requiresPinReset: store.requiresPinReset,
+      isLocked: store.isPinLocked,
+      lockRemaining: store.pinLockRemaining,
+      biometricsAvailable: store.biometricsEnabled,
+      onBiometricUnlock: () => store.authenticateWithBiometrics(
+        reason: context.tr('biometric_reason'),
+      ),
+      title: context.tr('card_report_lost'),
+    );
+    if (!pinOk || !context.mounted) return;
+
+    await store.reportCardLost(card.id);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('card_reported_lost_msg'))),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -705,23 +964,27 @@ class CardManagementScreen extends StatelessWidget {
                           subtitle: const Text(
                               'Allow e-commerce & recurring charges',
                               style: AppText.caption1),
-                          onChanged: (v) => store.updateCardSettings(
-                            card.id,
-                            onlinePayments: v,
-                          ),
+                          onChanged: card.isLost
+                              ? null
+                              : (v) => store.updateCardSettings(
+                                    card.id,
+                                    onlinePayments: v,
+                                  ),
                         ),
                         const Divider(),
                         SwitchListTile.adaptive(
                           value: card.contactless,
                           activeThumbColor: AppColors.primary,
-                          title: const Text('Contactless / Apple Pay',
+                          title: const Text('Contactless / Tap to Pay',
                               style: AppText.subheadingSemibold),
                           subtitle: const Text('Tap-to-pay at terminals',
                               style: AppText.caption1),
-                          onChanged: (v) => store.updateCardSettings(
-                            card.id,
-                            contactless: v,
-                          ),
+                          onChanged: card.isLost
+                              ? null
+                              : (v) => store.updateCardSettings(
+                                    card.id,
+                                    contactless: v,
+                                  ),
                         ),
                         const Divider(),
                         SwitchListTile.adaptive(
@@ -731,10 +994,12 @@ class CardManagementScreen extends StatelessWidget {
                               style: AppText.subheadingSemibold),
                           subtitle: const Text('Enable cash withdrawals',
                               style: AppText.caption1),
-                          onChanged: (v) => store.updateCardSettings(
-                            card.id,
-                            atmWithdrawals: v,
-                          ),
+                          onChanged: card.isLost
+                              ? null
+                              : (v) => store.updateCardSettings(
+                                    card.id,
+                                    atmWithdrawals: v,
+                                  ),
                         ),
                       ],
                     ),
@@ -750,6 +1015,10 @@ class CardManagementScreen extends StatelessWidget {
                     child: Column(
                       children: [
                         ListTile(
+                          leading: const Icon(
+                            Icons.location_on_outlined,
+                            color: AppColors.primary,
+                          ),
                           title: const Text('Modify billing address',
                               style: AppText.subheadingSemibold),
                           subtitle: Text(
@@ -767,6 +1036,10 @@ class CardManagementScreen extends StatelessWidget {
                         ),
                         const Divider(),
                         ListTile(
+                          leading: const Icon(
+                            Icons.autorenew_rounded,
+                            color: AppColors.primary,
+                          ),
                           title: const Text('Reissue card',
                               style: AppText.subheadingSemibold),
                           subtitle: const Text(
@@ -784,6 +1057,30 @@ class CardManagementScreen extends StatelessWidget {
                             );
                           },
                         ),
+                        if (!card.isLost) ...[
+                          const Divider(),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.report_problem_outlined,
+                              color: AppColors.error,
+                            ),
+                            title: Text(
+                              context.tr('card_report_lost'),
+                              style: AppText.subheadingSemibold
+                                  .copyWith(color: AppColors.error),
+                            ),
+                            subtitle: Text(
+                              context.tr('card_report_lost_sub'),
+                              style: AppText.caption1,
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right_rounded,
+                              color: AppColors.error,
+                            ),
+                            onTap: () =>
+                                _confirmAndReportLost(context, store, card),
+                          ),
+                        ],
                       ],
                     ),
                   ),
