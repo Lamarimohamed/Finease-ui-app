@@ -13,6 +13,7 @@ import '../home/home_screen.dart';
 import 'cards_wallet_screen.dart';
 import 'link_card_screen.dart';
 import 'order_physical_card_screen.dart';
+import 'tap_to_pay_screen.dart';
 
 /// Cards hub faithfully implementing Figma:
 /// - Virtual card screen (`162:11176`)
@@ -415,6 +416,36 @@ class _CardsScreenState extends State<CardsScreen> {
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute(
                                   builder: (_) => const LinkCardScreen(),
+                                ),
+                              ),
+                            ),
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primaryLight,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.contactless_rounded,
+                                  color: AppColors.primary,
+                                  size: 20,
+                                ),
+                              ),
+                              title: Text(
+                                context.tr('tap_title'),
+                                style: AppText.subheadingSemibold,
+                              ),
+                              subtitle: Text(
+                                context.tr('tap_entry_sub'),
+                                style: AppText.caption1,
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const TapToPayScreen(),
                                 ),
                               ),
                             ),

@@ -12,6 +12,7 @@ import '../features/wallet/transaction_filter.dart';
 import '../services/algeria_bills_service.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/card_tokenization_service.dart';
+import '../services/contactless_service.dart';
 import '../services/deposit_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
@@ -38,6 +39,8 @@ export '../services/card_tokenization_service.dart'
         CardTokenizationService,
         MockCardTokenizationService,
         TokenizedCardResult;
+export '../services/contactless_service.dart'
+    show ContactlessAuthResult, ContactlessService, MockContactlessService;
 export '../services/deposit_service.dart' show DepositService, MockDepositService;
 export '../services/phone_topup_service.dart'
     show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
@@ -86,6 +89,8 @@ class AppStore extends ChangeNotifier {
   static const int maxPinAttempts = 3;
   static const Duration pinLockDuration = Duration(minutes: 5);
   static const int defaultAutoLogoutMinutes = 5;
+  static const int defaultTapLimitCentimes = 1000000; // 10,000.00 DZD
+  static const int defaultTapPinThresholdCentimes = 300000; // 3,000.00 DZD
 
   final WalletLedgerService _ledger;
   final SecretStorage _secrets;
@@ -98,6 +103,7 @@ class AppStore extends ChangeNotifier {
   final DepositService _depositService;
   final CardTokenizationService _cardTokenization;
   final SubscriptionService _subscriptionService;
+  final ContactlessService _contactlessService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -113,6 +119,7 @@ class AppStore extends ChangeNotifier {
     DepositService? depositService,
     CardTokenizationService? cardTokenization,
     SubscriptionService? subscriptionService,
+    ContactlessService? contactlessService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -128,6 +135,8 @@ class AppStore extends ChangeNotifier {
             cardTokenization ?? MockCardTokenizationService(now: now),
         _subscriptionService =
             subscriptionService ?? const MockSubscriptionService(),
+        _contactlessService =
+            contactlessService ?? const MockContactlessService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -136,6 +145,7 @@ class AppStore extends ChangeNotifier {
   bool get isDemoBiometrics => _biometrics.isDemo;
   bool get isDemoKyc => _kycService.isDemo;
   bool get isDemoCardTokenization => _cardTokenization.isDemo;
+  bool get isDemoContactless => _contactlessService.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -153,6 +163,8 @@ class AppStore extends ChangeNotifier {
   bool biometricsEnabled = false;
   bool balanceHidden = false;
   int autoLogoutMinutes = defaultAutoLogoutMinutes; // 0 = disabled
+  int tapToPayLimitCentimes = defaultTapLimitCentimes;
+  int tapToPayPinThresholdCentimes = defaultTapPinThresholdCentimes;
   bool sessionTimedOut = false;
 
   DateTime? _lastActivityAt;
@@ -483,6 +495,8 @@ class AppStore extends ChangeNotifier {
       'biometricsEnabled': biometricsEnabled,
       'balanceHidden': balanceHidden,
       'autoLogoutMinutes': autoLogoutMinutes,
+      'tapToPayLimitCentimes': tapToPayLimitCentimes,
+      'tapToPayPinThresholdCentimes': tapToPayPinThresholdCentimes,
     };
     await prefs.setString(StateMigration.v2StorageKey, jsonEncode(data));
   }
@@ -521,6 +535,11 @@ class AppStore extends ChangeNotifier {
     balanceHidden = (j['balanceHidden'] as bool?) ?? false;
     autoLogoutMinutes =
         (j['autoLogoutMinutes'] as num?)?.toInt() ?? defaultAutoLogoutMinutes;
+    tapToPayLimitCentimes =
+        (j['tapToPayLimitCentimes'] as num?)?.toInt() ?? defaultTapLimitCentimes;
+    tapToPayPinThresholdCentimes =
+        (j['tapToPayPinThresholdCentimes'] as num?)?.toInt() ??
+            defaultTapPinThresholdCentimes;
     if (isAuthenticated) {
       recordUserActivity();
     }
@@ -2278,6 +2297,118 @@ class AppStore extends ChangeNotifier {
       idempotencyKey: key,
       providerCall: () async => !simulateProviderFailure,
     );
+  }
+
+  // ---- Tap to Pay (Feature D: Simulated Contactless behind ContactlessService) ----
+
+  bool tapRequiresPin(int amountCentimes) =>
+      amountCentimes > tapToPayPinThresholdCentimes;
+
+  Future<void> updateTapToPayLimits({
+    int? perTapLimitCentimes,
+    int? pinRequiredAboveCentimes,
+  }) async {
+    if (perTapLimitCentimes != null && perTapLimitCentimes > 0) {
+      tapToPayLimitCentimes = perTapLimitCentimes;
+    }
+    if (pinRequiredAboveCentimes != null && pinRequiredAboveCentimes >= 0) {
+      tapToPayPinThresholdCentimes =
+          pinRequiredAboveCentimes.clamp(0, tapToPayLimitCentimes);
+    }
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Executes a simulated Tap to Pay transaction behind [ContactlessService].
+  /// No real NFC card emulation; enforces per-tap limit, card contactless flag,
+  /// PIN/biometric threshold, idempotency, and automatic refund on decline.
+  Future<({LedgerResult ledger, ContactlessAuthResult auth})>
+      executeSimulatedTapToPay({
+    required String cardId,
+    required String terminalName,
+    required int amountCentimes,
+    required bool pinOrBiometricVerified,
+    String currency = 'DZD',
+    String? idempotencyKey,
+    bool simulateFailure = false,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'unauthenticated'),
+        auth: const ContactlessAuthResult(
+          approved: false,
+          declineReason: 'unauthenticated',
+        ),
+      );
+    }
+    final card = vault.cards.where((c) => c.id == cardId).firstOrNull;
+    if (card == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'card_not_found'),
+        auth: const ContactlessAuthResult(
+          approved: false,
+          declineReason: 'card_not_found',
+        ),
+      );
+    }
+
+    // Pre-check contactless rules before touching wallet balance
+    final key = idempotencyKey ?? _uuid.v4();
+    if (!card.isUsable ||
+        !card.contactless ||
+        amountCentimes <= 0 ||
+        amountCentimes > tapToPayLimitCentimes ||
+        (amountCentimes > tapToPayPinThresholdCentimes &&
+            !pinOrBiometricVerified)) {
+      final preAuth = await _contactlessService.authorizeTap(
+        card: card,
+        terminalName: terminalName,
+        amountCentimes: amountCentimes,
+        currency: currency,
+        perTapLimitCentimes: tapToPayLimitCentimes,
+        pinRequiredAboveCentimes: tapToPayPinThresholdCentimes,
+        pinOrBiometricVerified: pinOrBiometricVerified,
+        idempotencyKey: key,
+        simulateFailure: simulateFailure,
+      );
+      return (
+        ledger: LedgerResult(
+          success: false,
+          errorCode: preAuth.declineReason ?? 'declined',
+        ),
+        auth: preAuth,
+      );
+    }
+
+    ContactlessAuthResult authResult = const ContactlessAuthResult(
+      approved: false,
+      declineReason: 'declined',
+    );
+    final ledgerRes = await payExternal(
+      amountCentimes: amountCentimes,
+      currency: currency,
+      title: terminalName,
+      subtitle: 'Tap to Pay • ${card.displayName} •••• ${card.safeLast4} (Demo)',
+      category: TxCategory.shopping,
+      note: 'Simulated contactless payment (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        authResult = await _contactlessService.authorizeTap(
+          card: card,
+          terminalName: terminalName,
+          amountCentimes: amountCentimes,
+          currency: currency,
+          perTapLimitCentimes: tapToPayLimitCentimes,
+          pinRequiredAboveCentimes: tapToPayPinThresholdCentimes,
+          pinOrBiometricVerified: pinOrBiometricVerified,
+          idempotencyKey: key,
+          simulateFailure: simulateFailure,
+        );
+        return authResult.approved;
+      },
+    );
+    return (ledger: ledgerRes, auth: authResult);
   }
 
   // ---- Scheduled deposits & notifications & profile ----
