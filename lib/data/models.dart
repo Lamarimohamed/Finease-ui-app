@@ -857,11 +857,185 @@ class DepositRequest {
       );
 }
 
+/// Online subscription lifecycle states.
+enum SubscriptionStatus { active, paused, cancelled, paymentFailed }
+
+enum SubscriptionCycle { monthly, yearly }
+
+/// Payment record for a single subscription billing event.
+class SubscriptionPaymentRecord {
+  final String id;
+  final DateTime date;
+  final int amountCentimes;
+  final String currency;
+  final String status; // 'paid' | 'failed' | 'retried_paid' | 'refunded'
+  final String sourceLabel;
+  final String idempotencyKey;
+
+  const SubscriptionPaymentRecord({
+    required this.id,
+    required this.date,
+    required this.amountCentimes,
+    required this.currency,
+    required this.status,
+    required this.sourceLabel,
+    required this.idempotencyKey,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'date': date.toIso8601String(),
+        'amountCentimes': amountCentimes,
+        'currency': currency,
+        'status': status,
+        'sourceLabel': sourceLabel,
+        'idempotencyKey': idempotencyKey,
+      };
+
+  factory SubscriptionPaymentRecord.fromJson(Map<String, dynamic> j) =>
+      SubscriptionPaymentRecord(
+        id: j['id'] as String,
+        date: DateTime.parse(j['date'] as String),
+        amountCentimes: (j['amountCentimes'] as num).toInt(),
+        currency: (j['currency'] as String?) ?? 'DZD',
+        status: (j['status'] as String?) ?? 'paid',
+        sourceLabel: (j['sourceLabel'] as String?) ?? 'Finease Wallet',
+        idempotencyKey: (j['idempotencyKey'] as String?) ?? '',
+      );
+}
+
+/// Per-user online subscription stored inside [UserVault].
+class UserSubscription {
+  final String id;
+  final String userId;
+  final String serviceId;
+  final String serviceName;
+  final String category;
+  final String planName;
+  final int amountCentimes;
+  final String currency;
+  final SubscriptionCycle cycle;
+  final String? paymentCardId; // null => Finease DZD Wallet
+  final String paymentSourceLabel;
+  final SubscriptionStatus status;
+  final bool autoRenew;
+  final DateTime nextBillingDate;
+  final String? lastRemindedCycleKey;
+  final List<SubscriptionPaymentRecord> history;
+
+  const UserSubscription({
+    required this.id,
+    required this.userId,
+    required this.serviceId,
+    required this.serviceName,
+    required this.category,
+    required this.planName,
+    required this.amountCentimes,
+    this.currency = 'DZD',
+    required this.cycle,
+    this.paymentCardId,
+    required this.paymentSourceLabel,
+    this.status = SubscriptionStatus.active,
+    this.autoRenew = true,
+    required this.nextBillingDate,
+    this.lastRemindedCycleKey,
+    this.history = const [],
+  });
+
+  String get currentCycleKey =>
+      '${nextBillingDate.year}-${nextBillingDate.month.toString().padLeft(2, '0')}-${nextBillingDate.day.toString().padLeft(2, '0')}';
+
+  bool isDueWithinDays(DateTime now, int days) {
+    if (status != SubscriptionStatus.active || !autoRenew) return false;
+    final diff = nextBillingDate.difference(now);
+    return !diff.isNegative && diff.inHours <= days * 24;
+  }
+
+  UserSubscription copyWith({
+    String? paymentCardId,
+    bool clearPaymentCardId = false,
+    String? paymentSourceLabel,
+    SubscriptionStatus? status,
+    bool? autoRenew,
+    DateTime? nextBillingDate,
+    String? lastRemindedCycleKey,
+    List<SubscriptionPaymentRecord>? history,
+  }) =>
+      UserSubscription(
+        id: id,
+        userId: userId,
+        serviceId: serviceId,
+        serviceName: serviceName,
+        category: category,
+        planName: planName,
+        amountCentimes: amountCentimes,
+        currency: currency,
+        cycle: cycle,
+        paymentCardId:
+            clearPaymentCardId ? null : (paymentCardId ?? this.paymentCardId),
+        paymentSourceLabel: paymentSourceLabel ?? this.paymentSourceLabel,
+        status: status ?? this.status,
+        autoRenew: autoRenew ?? this.autoRenew,
+        nextBillingDate: nextBillingDate ?? this.nextBillingDate,
+        lastRemindedCycleKey:
+            lastRemindedCycleKey ?? this.lastRemindedCycleKey,
+        history: history ?? this.history,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'userId': userId,
+        'serviceId': serviceId,
+        'serviceName': serviceName,
+        'category': category,
+        'planName': planName,
+        'amountCentimes': amountCentimes,
+        'currency': currency,
+        'cycle': cycle.name,
+        'paymentCardId': paymentCardId,
+        'paymentSourceLabel': paymentSourceLabel,
+        'status': status.name,
+        'autoRenew': autoRenew,
+        'nextBillingDate': nextBillingDate.toIso8601String(),
+        'lastRemindedCycleKey': lastRemindedCycleKey,
+        'history': history.map((h) => h.toJson()).toList(),
+      };
+
+  factory UserSubscription.fromJson(Map<String, dynamic> j) => UserSubscription(
+        id: j['id'] as String,
+        userId: j['userId'] as String,
+        serviceId: j['serviceId'] as String,
+        serviceName: j['serviceName'] as String,
+        category: (j['category'] as String?) ?? 'custom',
+        planName: j['planName'] as String,
+        amountCentimes: (j['amountCentimes'] as num).toInt(),
+        currency: (j['currency'] as String?) ?? 'DZD',
+        cycle: SubscriptionCycle.values.firstWhere(
+          (e) => e.name == j['cycle'],
+          orElse: () => SubscriptionCycle.monthly,
+        ),
+        paymentCardId: j['paymentCardId'] as String?,
+        paymentSourceLabel:
+            (j['paymentSourceLabel'] as String?) ?? 'Finease Wallet',
+        status: SubscriptionStatus.values.firstWhere(
+          (e) => e.name == j['status'],
+          orElse: () => SubscriptionStatus.active,
+        ),
+        autoRenew: (j['autoRenew'] as bool?) ?? true,
+        nextBillingDate: DateTime.parse(j['nextBillingDate'] as String),
+        lastRemindedCycleKey: j['lastRemindedCycleKey'] as String?,
+        history: (j['history'] as List? ?? [])
+            .map((e) =>
+                SubscriptionPaymentRecord.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
 /// Per-user isolated financial vault.
 ///
 /// Every registered user has their own [UserVault] keyed by `userId`, ensuring
 /// one user can never read or mutate another user's balances, cards, contacts,
-/// transactions, KYC submission, deposits, or notifications.
+/// transactions, KYC submission, deposits, subscriptions, or notifications.
 class UserVault {
   String selectedCurrency;
   Map<String, int> balancesCentimes;
@@ -872,6 +1046,7 @@ class UserVault {
   List<AppNotification> notifications;
   KycSubmission? kycSubmission;
   List<DepositRequest> depositRequests;
+  List<UserSubscription> subscriptions;
 
   /// Maps processed `idempotencyKey` -> resulting transaction ID.
   Map<String, String> idempotencyRegistry;
@@ -886,6 +1061,7 @@ class UserVault {
     List<AppNotification>? notifications,
     this.kycSubmission,
     List<DepositRequest>? depositRequests,
+    List<UserSubscription>? subscriptions,
     Map<String, String>? idempotencyRegistry,
   })  : balancesCentimes = balancesCentimes ??
             {for (final c in Currency.all) c.code: 0},
@@ -895,6 +1071,7 @@ class UserVault {
         scheduledDeposits = scheduledDeposits ?? [],
         notifications = notifications ?? [],
         depositRequests = depositRequests ?? [],
+        subscriptions = subscriptions ?? [],
         idempotencyRegistry = idempotencyRegistry ?? {};
 
   UserVault deepCopy() => UserVault(
@@ -907,6 +1084,7 @@ class UserVault {
         notifications: List<AppNotification>.from(notifications),
         kycSubmission: kycSubmission,
         depositRequests: List<DepositRequest>.from(depositRequests),
+        subscriptions: List<UserSubscription>.from(subscriptions),
         idempotencyRegistry: Map<String, String>.from(idempotencyRegistry),
       );
 
@@ -920,6 +1098,7 @@ class UserVault {
         'notifications': notifications.map((n) => n.toJson()).toList(),
         'kycSubmission': kycSubmission?.toJson(),
         'depositRequests': depositRequests.map((d) => d.toJson()).toList(),
+        'subscriptions': subscriptions.map((s) => s.toJson()).toList(),
         'idempotencyRegistry': idempotencyRegistry,
       };
 
@@ -947,6 +1126,9 @@ class UserVault {
             : null,
         depositRequests: (j['depositRequests'] as List? ?? [])
             .map((e) => DepositRequest.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        subscriptions: (j['subscriptions'] as List? ?? [])
+            .map((e) => UserSubscription.fromJson(e as Map<String, dynamic>))
             .toList(),
         idempotencyRegistry:
             (j['idempotencyRegistry'] as Map<String, dynamic>? ?? {})

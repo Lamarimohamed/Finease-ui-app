@@ -19,6 +19,7 @@ import '../services/otp_service.dart';
 import '../services/p2p_directory_service.dart';
 import '../services/phone_topup_service.dart';
 import '../services/secret_storage.dart';
+import '../services/subscription_service.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
 import 'state_migration.dart';
@@ -40,6 +41,8 @@ export '../services/card_tokenization_service.dart'
 export '../services/deposit_service.dart' show DepositService, MockDepositService;
 export '../services/phone_topup_service.dart'
     show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
+export '../services/subscription_service.dart'
+    show MockSubscriptionService, SubscriptionService;
 export 'models.dart'
     show
         AppNotification,
@@ -55,7 +58,11 @@ export 'models.dart'
         KycSubmission,
         PaymentCard,
         PinVerifyResult,
-        ScheduledDeposit;
+        ScheduledDeposit,
+        SubscriptionCycle,
+        SubscriptionPaymentRecord,
+        SubscriptionStatus,
+        UserSubscription;
 export '../services/media_picker_service.dart'
     show MediaPickerService, MediaSource, PickedMedia;
 export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
@@ -66,7 +73,7 @@ export '../services/p2p_directory_service.dart'
 ///
 /// - Stores all money in integer minor units (centimes).
 /// - Isolates balances, transactions, cards, contacts, scheduled deposits, KYC
-///   submissions, deposits, and notifications per user (`_vaultsByUserId[user.id]`).
+///   submissions, deposits, subscriptions, and notifications per user (`_vaultsByUserId[user.id]`).
 /// - Delegates balance-changing operations to [WalletLedgerService] (backed by
 ///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
 /// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
@@ -90,6 +97,7 @@ class AppStore extends ChangeNotifier {
   final PhoneTopUpService _phoneTopUpService;
   final DepositService _depositService;
   final CardTokenizationService _cardTokenization;
+  final SubscriptionService _subscriptionService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -104,6 +112,7 @@ class AppStore extends ChangeNotifier {
     PhoneTopUpService? phoneTopUpService,
     DepositService? depositService,
     CardTokenizationService? cardTokenization,
+    SubscriptionService? subscriptionService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -117,6 +126,8 @@ class AppStore extends ChangeNotifier {
         _depositService = depositService ?? MockDepositService(now: now),
         _cardTokenization =
             cardTokenization ?? MockCardTokenizationService(now: now),
+        _subscriptionService =
+            subscriptionService ?? const MockSubscriptionService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -1848,6 +1859,395 @@ class AppStore extends ChangeNotifier {
     }
     await _persist();
     notifyListeners();
+  }
+
+  // ---- Online Subscriptions (Feature B: auto-renew, 3-day reminder, retry once) ----
+
+  List<UserSubscription> get subscriptions =>
+      List.unmodifiable(_activeVault?.subscriptions ?? const []);
+
+  static DateTime _nextCycleDate(DateTime from, SubscriptionCycle cycle) =>
+      cycle == SubscriptionCycle.yearly
+          ? DateTime(from.year + 1, from.month, from.day)
+          : from.add(const Duration(days: 30));
+
+  Future<({LedgerResult ledger, UserSubscription? subscription})>
+      subscribeToPlan({
+    required String serviceId,
+    required String serviceName,
+    required String category,
+    required String planName,
+    required int amountCentimes,
+    required SubscriptionCycle cycle,
+    String? paymentCardId,
+    required String paymentSourceLabel,
+    String? idempotencyKey,
+    DateTime? firstNextBillingDate,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'unauthenticated'),
+        subscription: null,
+      );
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    final subId = _uuid.v4();
+    final res = await payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: serviceName,
+      subtitle: '$planName • $paymentSourceLabel',
+      category: TxCategory.bills,
+      note: 'Subscription • $planName ($paymentSourceLabel)',
+      idempotencyKey: key,
+      providerCall: () => _subscriptionService.chargeSubscription(
+        subscriptionId: subId,
+        serviceName: serviceName,
+        amountCentimes: amountCentimes,
+        currency: 'DZD',
+        idempotencyKey: key,
+      ),
+    );
+    if (!res.success || res.wasDuplicate) {
+      return (ledger: res, subscription: null);
+    }
+    final now = _now();
+    final sub = UserSubscription(
+      id: subId,
+      userId: u.id,
+      serviceId: serviceId,
+      serviceName: serviceName,
+      category: category,
+      planName: planName,
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      cycle: cycle,
+      paymentCardId: paymentCardId,
+      paymentSourceLabel: paymentSourceLabel,
+      status: SubscriptionStatus.active,
+      autoRenew: true,
+      nextBillingDate: firstNextBillingDate ?? _nextCycleDate(now, cycle),
+      history: [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: now,
+          amountCentimes: amountCentimes,
+          currency: 'DZD',
+          status: 'paid',
+          sourceLabel: paymentSourceLabel,
+          idempotencyKey: key,
+        ),
+      ],
+    );
+    vault.subscriptions.insert(0, sub);
+    await _persist();
+    notifyListeners();
+    return (ledger: res, subscription: sub);
+  }
+
+  /// Checks active auto-renewing subscriptions due within 3 days and posts a
+  /// single reminder notification per billing cycle.
+  Future<int> checkSubscriptionReminders() async {
+    final vault = _activeVault;
+    if (vault == null) return 0;
+    final now = _now();
+    var sent = 0;
+    for (var i = 0; i < vault.subscriptions.length; i++) {
+      final s = vault.subscriptions[i];
+      if (s.isDueWithinDays(now, 3) &&
+          s.lastRemindedCycleKey != s.currentCycleKey) {
+        final daysLeft = s.nextBillingDate.difference(now).inDays.clamp(0, 3);
+        vault.notifications.insert(
+          0,
+          AppNotification(
+            id: _uuid.v4(),
+            title: 'Upcoming renewal: ${s.serviceName}',
+            body:
+                '${Money.format(s.amountCentimes, Currency.byCode(s.currency))} renews in $daysLeft day(s) via ${s.paymentSourceLabel}.',
+            date: now,
+          ),
+        );
+        vault.subscriptions[i] = s.copyWith(
+          lastRemindedCycleKey: s.currentCycleKey,
+        );
+        sent++;
+      }
+    }
+    if (sent > 0) {
+      await _persist();
+      notifyListeners();
+    }
+    return sent;
+  }
+
+  Future<void> pauseSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    if (current.status == SubscriptionStatus.cancelled) return;
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.paused,
+      autoRenew: false,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> resumeSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    if (current.status == SubscriptionStatus.cancelled) return;
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.active,
+      autoRenew: true,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> cancelSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.cancelled,
+      autoRenew: false,
+    );
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Subscription cancelled',
+        body: '${current.serviceName} auto-renewal has been stopped.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> changeSubscriptionPaymentSource(
+    String subId, {
+    String? paymentCardId,
+    required String paymentSourceLabel,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    vault.subscriptions[idx] = current.copyWith(
+      paymentCardId: paymentCardId,
+      clearPaymentCardId: paymentCardId == null,
+      paymentSourceLabel: paymentSourceLabel,
+      status: current.status == SubscriptionStatus.paymentFailed
+          ? SubscriptionStatus.active
+          : current.status,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Processes auto-renewal for a subscription's current billing cycle.
+  ///
+  /// Guarantees:
+  /// - Uses a deterministic cycle key (`sub_renew_<id>_<cycleDate>`) so it
+  ///   NEVER double-charges for the same billing cycle.
+  /// - On failed renewal: notifies the user and retries ONCE automatically.
+  ///   If retry fails, marks `paymentFailed` with zero dangling debit.
+  Future<({bool charged, bool retried, bool wasDuplicate, LedgerResult? ledger})>
+      processSubscriptionRenewal(
+    String subId, {
+    bool simulateFirstFailure = false,
+    bool simulateRetryFailure = false,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+    final sub = vault.subscriptions[idx];
+    if (sub.status == SubscriptionStatus.cancelled ||
+        sub.status == SubscriptionStatus.paused) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+
+    final cycleIdemKey = 'sub_renew_${sub.id}_${sub.currentCycleKey}';
+    final alreadyPaid = sub.history.any(
+      (h) =>
+          h.idempotencyKey == cycleIdemKey &&
+          (h.status == 'paid' || h.status == 'retried_paid'),
+    );
+    if (alreadyPaid) {
+      return (charged: false, retried: false, wasDuplicate: true, ledger: null);
+    }
+
+    // Attempt 1
+    final attempt1 = await payExternal(
+      amountCentimes: sub.amountCentimes,
+      currency: sub.currency,
+      title: '${sub.serviceName} (Renewal)',
+      subtitle: '${sub.planName} • ${sub.paymentSourceLabel}',
+      category: TxCategory.bills,
+      note: 'Auto-renewal • cycle ${sub.currentCycleKey}',
+      idempotencyKey: '${cycleIdemKey}_try1',
+      providerCall: () async {
+        if (simulateFirstFailure) return false;
+        return _subscriptionService.chargeSubscription(
+          subscriptionId: sub.id,
+          serviceName: sub.serviceName,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          idempotencyKey: '${cycleIdemKey}_try1',
+        );
+      },
+    );
+
+    final now = _now();
+    if (attempt1.success) {
+      final updatedHistory = [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: now,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          status: 'paid',
+          sourceLabel: sub.paymentSourceLabel,
+          idempotencyKey: cycleIdemKey,
+        ),
+        ...sub.history,
+      ];
+      vault.subscriptions[idx] = sub.copyWith(
+        status: SubscriptionStatus.active,
+        nextBillingDate: _nextCycleDate(sub.nextBillingDate, sub.cycle),
+        history: updatedHistory,
+      );
+      await _persist();
+      notifyListeners();
+      return (
+        charged: true,
+        retried: false,
+        wasDuplicate: false,
+        ledger: attempt1,
+      );
+    }
+
+    // Attempt 1 failed -> notify user and retry ONCE automatically
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Renewal failed — retrying once',
+        body:
+            '${sub.serviceName} renewal failed (${attempt1.errorCode ?? 'provider_failed'}). Retrying once automatically.',
+        date: now,
+      ),
+    );
+
+    final attempt2 = await payExternal(
+      amountCentimes: sub.amountCentimes,
+      currency: sub.currency,
+      title: '${sub.serviceName} (Retry renewal)',
+      subtitle: '${sub.planName} • ${sub.paymentSourceLabel}',
+      category: TxCategory.bills,
+      note: 'Auto-renewal retry • cycle ${sub.currentCycleKey}',
+      idempotencyKey: '${cycleIdemKey}_try2',
+      providerCall: () async {
+        if (simulateRetryFailure) return false;
+        return _subscriptionService.chargeSubscription(
+          subscriptionId: sub.id,
+          serviceName: sub.serviceName,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          idempotencyKey: '${cycleIdemKey}_try2',
+        );
+      },
+    );
+
+    if (attempt2.success) {
+      final updatedHistory = [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: _now(),
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          status: 'retried_paid',
+          sourceLabel: sub.paymentSourceLabel,
+          idempotencyKey: cycleIdemKey,
+        ),
+        ...sub.history,
+      ];
+      vault.subscriptions[idx] = sub.copyWith(
+        status: SubscriptionStatus.active,
+        nextBillingDate: _nextCycleDate(sub.nextBillingDate, sub.cycle),
+        history: updatedHistory,
+      );
+      vault.notifications.insert(
+        0,
+        AppNotification(
+          id: _uuid.v4(),
+          title: 'Subscription renewed on retry',
+          body: '${sub.serviceName} succeeded on automatic retry.',
+          date: _now(),
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return (
+        charged: true,
+        retried: true,
+        wasDuplicate: false,
+        ledger: attempt2,
+      );
+    }
+
+    // Both attempts failed -> mark paymentFailed & notify, zero net debit
+    final updatedHistory = [
+      SubscriptionPaymentRecord(
+        id: _uuid.v4(),
+        date: _now(),
+        amountCentimes: sub.amountCentimes,
+        currency: sub.currency,
+        status: 'failed',
+        sourceLabel: sub.paymentSourceLabel,
+        idempotencyKey: cycleIdemKey,
+      ),
+      ...sub.history,
+    ];
+    vault.subscriptions[idx] = sub.copyWith(
+      status: SubscriptionStatus.paymentFailed,
+      history: updatedHistory,
+    );
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Subscription payment failed',
+        body:
+            '${sub.serviceName} failed after retry. Please update your payment card or top up DZD.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return (
+      charged: false,
+      retried: true,
+      wasDuplicate: false,
+      ledger: attempt2,
+    );
   }
 
   // ---- Scheduled deposits & notifications & profile ----

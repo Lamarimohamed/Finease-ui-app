@@ -1,0 +1,65 @@
+{
+  "demoNotice": "Mock subscription catalog with demo DZD pricing. No real billing occurs.",
+  "services": [
+    {
+      "id": "sub_stream_plus",
+      "category": "streaming",
+      "nameEn": "StreamBox HD (Demo)",
+      "nameAr": "ستريم بوكس HD (تجريبي)",
+      "descriptionEn": "Movies, series & live channels",
+      "descriptionAr": "أفلام ومسلسلات وقنوات مباشرة",
+      "plans": [
+        { "id": "basic", "nameEn": "Standard Monthly", "nameAr": "الباقة القياسية شهرياً", "cycle": "monthly", "priceDzdCentimes": 145000 },
+        { "id": "family", "nameEn": "Family 4K Monthly", "nameAr": "باقة العائلة 4K شهرياً", "cycle": "monthly", "priceDzdCentimes": 260000 }
+      ]
+    },
+    {
+      "id": "sub_music_flow",
+      "category": "music",
+      "nameEn": "SoundWave Music (Demo)",
+      "nameAr": "ساوند ويف للموسيقى (تجريبي)",
+      "descriptionEn": "Ad-free music & offline podcasts",
+      "descriptionAr": "موسيقى وبودكاست بدون إعلانات",
+      "plans": [
+        { "id": "solo", "nameEn": "Individual Monthly", "nameAr": "فردي شهرياً", "cycle": "monthly", "priceDzdCentimes": 75000 },
+        { "id": "duo", "nameEn": "Duo Monthly", "nameAr": "ثنائي شهرياً", "cycle": "monthly", "priceDzdCentimes": 115000 }
+      ]
+    },
+    {
+      "id": "sub_game_arena",
+      "category": "games",
+      "nameEn": "PlayPass Arena (Demo)",
+      "nameAr": "بلاي باس أرينا (تجريبي)",
+      "descriptionEn": "Monthly gaming catalog & online pass",
+      "descriptionAr": "مكتبة ألعاب شهرية ولعب أونلاين",
+      "plans": [
+        { "id": "core", "nameEn": "Core Monthly", "nameAr": "الأساسية شهرياً", "cycle": "monthly", "priceDzdCentimes": 160000 },
+        { "id": "pro", "nameEn": "Ultimate Yearly", "nameAr": "الشاملة سنوياً", "cycle": "yearly", "priceDzdCentimes": 1590000 }
+      ]
+    },
+    {
+      "id": "sub_cloud_vault",
+      "category": "cloud",
+      "nameEn": "CloudVault Storage (Demo)",
+      "nameAr": "كلاود فولت للتخزين (تجريبي)",
+      "descriptionEn": "Encrypted photo & file backup",
+      "descriptionAr": "نسخ احتياطي مشفر للصور والملفات",
+      "plans": [
+        { "id": "200gb", "nameEn": "200 GB Monthly", "nameAr": "200 جيغابايت شهرياً", "cycle": "monthly", "priceDzdCentimes": 49000 },
+        { "id": "2tb", "nameEn": "2 TB Monthly", "nameAr": "2 تيرابايت شهرياً", "cycle": "monthly", "priceDzdCentimes": 149000 }
+      ]
+    },
+    {
+      "id": "sub_dev_suite",
+      "category": "software",
+      "nameEn": "WorkSuite Pro (Demo)",
+      "nameAr": "ورك سويت برو (تجريبي)",
+      "descriptionEn": "Docs, design & productivity tools",
+      "descriptionAr": "أدوات المكتب والتصميم والإنتاجية",
+      "plans": [
+        { "id": "pro_m", "nameEn": "Pro Monthly", "nameAr": "احترافي شهرياً", "cycle": "monthly", "priceDzdCentimes": 180000 },
+        { "id": "pro_y", "nameEn": "Pro Yearly", "nameAr": "احترافي سنوياً", "cycle": "yearly", "priceDzdCentimes": 1800000 }
+      ]
+    }
+  ]
+}
