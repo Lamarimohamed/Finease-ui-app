@@ -11,6 +11,8 @@ import '../core/security/password_hasher.dart';
 import '../features/wallet/transaction_filter.dart';
 import '../services/algeria_bills_service.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/card_tokenization_service.dart';
+import '../services/contactless_service.dart';
 import '../services/deposit_service.dart';
 import '../services/kyc_service.dart';
 import '../services/media_picker_service.dart';
@@ -18,6 +20,7 @@ import '../services/otp_service.dart';
 import '../services/p2p_directory_service.dart';
 import '../services/phone_topup_service.dart';
 import '../services/secret_storage.dart';
+import '../services/subscription_service.dart';
 import '../services/wallet_ledger_service.dart';
 import 'models.dart';
 import 'state_migration.dart';
@@ -31,20 +34,38 @@ export '../services/algeria_bills_service.dart'
         MockAlgeriaBillsService,
         TelecomServiceType,
         TelecomSubscriberInfo;
+export '../services/card_tokenization_service.dart'
+    show
+        CardTokenizationService,
+        MockCardTokenizationService,
+        TokenizedCardResult;
+export '../services/contactless_service.dart'
+    show ContactlessAuthResult, ContactlessService, MockContactlessService;
 export '../services/deposit_service.dart' show DepositService, MockDepositService;
 export '../services/phone_topup_service.dart'
     show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
+export '../services/subscription_service.dart'
+    show MockSubscriptionService, SubscriptionService;
 export 'models.dart'
     show
         AppNotification,
+        CardKind,
+        CardNetwork,
+        CardOrderStatus,
+        CardStatus,
         DepositMethod,
         DepositRequest,
         DepositStatus,
         KycDocumentType,
         KycStatus,
         KycSubmission,
+        PaymentCard,
         PinVerifyResult,
-        ScheduledDeposit;
+        ScheduledDeposit,
+        SubscriptionCycle,
+        SubscriptionPaymentRecord,
+        SubscriptionStatus,
+        UserSubscription;
 export '../services/media_picker_service.dart'
     show MediaPickerService, MediaSource, PickedMedia;
 export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
@@ -55,7 +76,7 @@ export '../services/p2p_directory_service.dart'
 ///
 /// - Stores all money in integer minor units (centimes).
 /// - Isolates balances, transactions, cards, contacts, scheduled deposits, KYC
-///   submissions, deposits, and notifications per user (`_vaultsByUserId[user.id]`).
+///   submissions, deposits, subscriptions, and notifications per user (`_vaultsByUserId[user.id]`).
 /// - Delegates balance-changing operations to [WalletLedgerService] (backed by
 ///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
 /// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
@@ -68,6 +89,8 @@ class AppStore extends ChangeNotifier {
   static const int maxPinAttempts = 3;
   static const Duration pinLockDuration = Duration(minutes: 5);
   static const int defaultAutoLogoutMinutes = 5;
+  static const int defaultTapLimitCentimes = 1000000; // 10,000.00 DZD
+  static const int defaultTapPinThresholdCentimes = 300000; // 3,000.00 DZD
 
   final WalletLedgerService _ledger;
   final SecretStorage _secrets;
@@ -78,6 +101,9 @@ class AppStore extends ChangeNotifier {
   final AlgeriaBillsService _billsService;
   final PhoneTopUpService _phoneTopUpService;
   final DepositService _depositService;
+  final CardTokenizationService _cardTokenization;
+  final SubscriptionService _subscriptionService;
+  final ContactlessService _contactlessService;
   final MediaPickerService mediaPicker;
   final DateTime Function() _now;
 
@@ -91,6 +117,9 @@ class AppStore extends ChangeNotifier {
     AlgeriaBillsService? billsService,
     PhoneTopUpService? phoneTopUpService,
     DepositService? depositService,
+    CardTokenizationService? cardTokenization,
+    SubscriptionService? subscriptionService,
+    ContactlessService? contactlessService,
     MediaPickerService? mediaPicker,
     DateTime Function()? now,
   })  : _ledger = ledger ?? MockWalletLedgerService(),
@@ -102,6 +131,12 @@ class AppStore extends ChangeNotifier {
         _billsService = billsService ?? const MockAlgeriaBillsService(),
         _phoneTopUpService = phoneTopUpService ?? const MockPhoneTopUpService(),
         _depositService = depositService ?? MockDepositService(now: now),
+        _cardTokenization =
+            cardTokenization ?? MockCardTokenizationService(now: now),
+        _subscriptionService =
+            subscriptionService ?? const MockSubscriptionService(),
+        _contactlessService =
+            contactlessService ?? const MockContactlessService(),
         mediaPicker = mediaPicker ?? ImagePickerMediaService(),
         _now = now ?? DateTime.now;
 
@@ -109,6 +144,8 @@ class AppStore extends ChangeNotifier {
   bool get isDemoOtp => _otpService.isDemo;
   bool get isDemoBiometrics => _biometrics.isDemo;
   bool get isDemoKyc => _kycService.isDemo;
+  bool get isDemoCardTokenization => _cardTokenization.isDemo;
+  bool get isDemoContactless => _contactlessService.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -126,6 +163,8 @@ class AppStore extends ChangeNotifier {
   bool biometricsEnabled = false;
   bool balanceHidden = false;
   int autoLogoutMinutes = defaultAutoLogoutMinutes; // 0 = disabled
+  int tapToPayLimitCentimes = defaultTapLimitCentimes;
+  int tapToPayPinThresholdCentimes = defaultTapPinThresholdCentimes;
   bool sessionTimedOut = false;
 
   DateTime? _lastActivityAt;
@@ -456,6 +495,8 @@ class AppStore extends ChangeNotifier {
       'biometricsEnabled': biometricsEnabled,
       'balanceHidden': balanceHidden,
       'autoLogoutMinutes': autoLogoutMinutes,
+      'tapToPayLimitCentimes': tapToPayLimitCentimes,
+      'tapToPayPinThresholdCentimes': tapToPayPinThresholdCentimes,
     };
     await prefs.setString(StateMigration.v2StorageKey, jsonEncode(data));
   }
@@ -494,6 +535,11 @@ class AppStore extends ChangeNotifier {
     balanceHidden = (j['balanceHidden'] as bool?) ?? false;
     autoLogoutMinutes =
         (j['autoLogoutMinutes'] as num?)?.toInt() ?? defaultAutoLogoutMinutes;
+    tapToPayLimitCentimes =
+        (j['tapToPayLimitCentimes'] as num?)?.toInt() ?? defaultTapLimitCentimes;
+    tapToPayPinThresholdCentimes =
+        (j['tapToPayPinThresholdCentimes'] as num?)?.toInt() ??
+            defaultTapPinThresholdCentimes;
     if (isAuthenticated) {
       recordUserActivity();
     }
@@ -1251,19 +1297,24 @@ class AppStore extends ChangeNotifier {
 
   Future<LedgerResult> payTelecomBill({
     required TelecomSubscriberInfo bill,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) {
     final key = idempotencyKey ?? _uuid.v4();
     final kindLabel =
         bill.serviceType == TelecomServiceType.fibre ? 'Fibre' : 'ADSL';
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
     return payExternal(
       amountCentimes: bill.amountCentimes,
       currency: 'DZD',
       title: 'Algérie Télécom $kindLabel',
       subtitle: '${bill.subscriberName} • ${bill.lineNumber} (Demo)',
       category: TxCategory.bills,
-      note: '${bill.planName} • Ref ${bill.reference}',
+      note: '${bill.planName} • Ref ${bill.reference}$sourceSuffix',
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1279,17 +1330,23 @@ class AppStore extends ChangeNotifier {
     required CcpAccountInfo recipient,
     required int amountCentimes,
     String? note,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) {
     final key = idempotencyKey ?? _uuid.v4();
+    final baseNote =
+        note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)';
+    final fullNote = paymentSourceLabel?.trim().isNotEmpty == true
+        ? '$baseNote • Via ${paymentSourceLabel!.trim()}'
+        : baseNote;
     return payExternal(
       amountCentimes: amountCentimes,
       currency: 'DZD',
       title: 'CCP • ${recipient.holderName}',
       subtitle: 'RIP ••••${recipient.rip20.substring(16)} (Demo)',
       category: TxCategory.transfers,
-      note: note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)',
+      note: fullNote,
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1307,6 +1364,7 @@ class AppStore extends ChangeNotifier {
   Future<LedgerResult> executePhoneTopUp({
     required String rawPhone,
     required int amountCentimes,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) async {
@@ -1316,13 +1374,17 @@ class AppStore extends ChangeNotifier {
       return const LedgerResult(success: false, errorCode: 'invalid_phone');
     }
     final key = idempotencyKey ?? _uuid.v4();
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
     return payExternal(
       amountCentimes: amountCentimes,
       currency: 'DZD',
       title: '${operator.displayName} Top-Up',
       subtitle: '$localPhone (Demo)',
       category: TxCategory.bills,
-      note: 'Mobile recharge • ${operator.displayName} (Demo)',
+      note: 'Mobile recharge • ${operator.displayName} (Demo)$sourceSuffix',
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1485,12 +1547,68 @@ class AppStore extends ChangeNotifier {
 
   // ---- Cards (tokenized only, never full PAN/CVV) ----
 
+  /// Usable cards (active or ordered; excludes frozen and lost cards).
+  List<PaymentCard> get usablePaymentCards =>
+      cards.where((c) => c.isUsable).toList(growable: false);
+
+  /// Linked external cards (Edahabia, CIB, Visa).
+  List<PaymentCard> get linkedCards =>
+      cards.where((c) => c.isLinked).toList(growable: false);
+
+  /// Default payment card (prefers explicit `isDefault` usable card, falls back to first usable).
+  PaymentCard? get defaultPaymentCard {
+    final usable = usablePaymentCards;
+    if (usable.isEmpty) return null;
+    for (final c in usable) {
+      if (c.isDefault) return c;
+    }
+    return usable.first;
+  }
+
+  /// Marks [cardId] as the user's default payment card.
+  Future<bool> setDefaultCard(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0 || !vault.cards[idx].isUsable) return false;
+    for (var i = 0; i < vault.cards.length; i++) {
+      vault.cards[i] = vault.cards[i].copyWith(isDefault: i == idx);
+    }
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Renames a saved card by setting or clearing its nickname.
+  Future<bool> renameCard(String cardId, String nickname) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return false;
+    final trimmed = nickname.trim();
+    vault.cards[idx] = trimmed.isEmpty
+        ? vault.cards[idx].copyWith(clearNickname: true)
+        : vault.cards[idx].copyWith(nickname: trimmed);
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Removes a card only after verifying the user's 6-digit transaction PIN.
+  Future<PinVerifyResult> removeCardWithPin(String cardId, String pin) async {
+    final verify = await verifyPinDetailed(pin);
+    if (!verify.success) return verify;
+    await deleteCard(cardId);
+    return verify;
+  }
+
   Future<void> toggleFreezeCard(String cardId) async {
     final vault = _activeVault;
     if (vault == null) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) return;
     final current = vault.cards[idx];
+    if (current.isLost) return; // Lost cards are permanently blocked
     vault.cards[idx] = current.copyWith(
       status: current.isFrozen ? CardStatus.active : CardStatus.frozen,
     );
@@ -1502,7 +1620,7 @@ class AppStore extends ChangeNotifier {
     final vault = _activeVault;
     if (vault == null || newLimitCentimes <= 0) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
-    if (idx < 0) return;
+    if (idx < 0 || vault.cards[idx].isLost) return;
     vault.cards[idx] =
         vault.cards[idx].copyWith(monthlyLimitCentimes: newLimitCentimes);
     await _persist();
@@ -1518,7 +1636,7 @@ class AppStore extends ChangeNotifier {
     final vault = _activeVault;
     if (vault == null) return;
     final idx = vault.cards.indexWhere((c) => c.id == cardId);
-    if (idx < 0) return;
+    if (idx < 0 || vault.cards[idx].isLost) return;
     vault.cards[idx] = vault.cards[idx].copyWith(
       onlinePayments: onlinePayments,
       contactless: contactless,
@@ -1538,6 +1656,7 @@ class AppStore extends ChangeNotifier {
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.physical,
+      network: CardNetwork.finease,
       holder: user?.fullName ?? 'John Doe',
       token: 'tok_fin_${_uuid.v4()}',
       last4: last4,
@@ -1545,6 +1664,8 @@ class AppStore extends ChangeNotifier {
       status: CardStatus.active,
       monthlyLimitCentimes: 1000000, // 10,000.00
       deliveryAddress: deliveryAddress,
+      orderStatus: CardOrderStatus.ordered,
+      orderedAt: _now(),
     );
     vault.cards.add(card);
     vault.notifications.insert(
@@ -1553,12 +1674,171 @@ class AppStore extends ChangeNotifier {
         id: _uuid.v4(),
         title: 'Physical card ordered',
         body: 'Your physical Finease card is on the way to $deliveryAddress.',
-        date: DateTime.now(),
+        date: _now(),
       ),
     );
     await _persist();
     notifyListeners();
     return card;
+  }
+
+  /// Demo delivery tracker: advances a physical card order one step forward
+  /// (`ordered -> producing -> shipped -> delivered`).
+  Future<CardOrderStatus?> advancePhysicalCardOrderStatus(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return null;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return null;
+    final current = vault.cards[idx];
+    if (current.kind != CardKind.physical || current.isLost) return null;
+    final next = switch (current.orderStatus) {
+      CardOrderStatus.none => CardOrderStatus.ordered,
+      CardOrderStatus.ordered => CardOrderStatus.producing,
+      CardOrderStatus.producing => CardOrderStatus.shipped,
+      CardOrderStatus.shipped => CardOrderStatus.delivered,
+      CardOrderStatus.delivered => CardOrderStatus.delivered,
+    };
+    if (next == current.orderStatus) return next;
+    vault.cards[idx] = current.copyWith(orderStatus: next);
+    final statusLabel = switch (next) {
+      CardOrderStatus.ordered => 'Ordered',
+      CardOrderStatus.producing => 'In production',
+      CardOrderStatus.shipped => 'Shipped',
+      CardOrderStatus.delivered => 'Delivered',
+      CardOrderStatus.none => 'Ordered',
+    };
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Physical card status updated',
+        body: 'Card •••• ${current.safeLast4}: $statusLabel (Demo).',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return next;
+  }
+
+  /// Permanently marks a card as lost/stolen and disables all payment channels.
+  Future<bool> reportCardLost(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return false;
+    final current = vault.cards[idx];
+    if (current.isLost) return true;
+    vault.cards[idx] = current.copyWith(
+      status: CardStatus.lost,
+      onlinePayments: false,
+      contactless: false,
+      atmWithdrawals: false,
+      isDefault: false,
+    );
+    // If this was the default card, promote the first remaining usable card
+    if (current.isDefault) {
+      final replacementIdx = vault.cards.indexWhere((c) => c.isUsable);
+      if (replacementIdx >= 0) {
+        vault.cards[replacementIdx] =
+            vault.cards[replacementIdx].copyWith(isDefault: true);
+      }
+    }
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Card reported lost',
+        body:
+            '${current.displayName} (•••• ${current.safeLast4}) has been permanently blocked.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Requests a mock OTP challenge before linking an Edahabia, CIB, or Visa card.
+  Future<OtpChallenge?> requestCardLinkOtp() async {
+    final u = user;
+    if (u == null) return null;
+    final phone = u.phone.isNotEmpty ? u.phone : '+213555234567';
+    return _otpService.sendOtp(phone);
+  }
+
+  /// Verifies OTP, tokenizes an external card (discarding PAN & CVV), and saves
+  /// ONLY the opaque token, last 4 digits, expiry, network, bank, and nickname.
+  Future<({bool success, PaymentCard? card, String? errorCode})>
+      linkExternalCard({
+    required CardNetwork network,
+    required String bankName,
+    required String rawNumberOrLast4,
+    required String expiry,
+    String? cvv,
+    String? nickname,
+    required String challengeId,
+    required String otpCode,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return (success: false, card: null, errorCode: 'unauthenticated');
+    }
+    final otpResult = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: otpCode,
+    );
+    if (!otpResult.success) {
+      return (
+        success: false,
+        card: null,
+        errorCode: otpResult.errorCode ?? 'otp_invalid',
+      );
+    }
+    final tok = await _cardTokenization.tokenize(
+      network: network,
+      bankName: bankName,
+      rawNumberOrLast4: rawNumberOrLast4,
+      expiry: expiry,
+      cvv: cvv,
+    );
+    if (!tok.success || tok.token == null || tok.last4 == null) {
+      return (
+        success: false,
+        card: null,
+        errorCode: tok.errorCode ?? 'tokenization_failed',
+      );
+    }
+    final hasAnyDefault = vault.cards.any((c) => c.isDefault && c.isUsable);
+    final card = PaymentCard(
+      id: _uuid.v4(),
+      kind: CardKind.linked,
+      network: network,
+      holder: u.fullName,
+      token: tok.token!,
+      last4: tok.last4!,
+      expiry: tok.expiry!,
+      status: CardStatus.active,
+      monthlyLimitCentimes: 2000000, // 20,000.00
+      bankName: bankName.trim(),
+      nickname: nickname?.trim().isNotEmpty == true ? nickname!.trim() : null,
+      isDefault: !hasAnyDefault,
+    );
+    vault.cards.add(card);
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Card linked (Demo)',
+        body:
+            '${card.networkLabel} • ${card.bankName ?? ''} (•••• ${card.safeLast4}) added to your wallet.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return (success: true, card: card, errorCode: null);
   }
 
   Future<PaymentCard?> createVirtualCard() async {
@@ -1569,6 +1849,7 @@ class AppStore extends ChangeNotifier {
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.virtual,
+      network: CardNetwork.finease,
       holder: user?.fullName ?? 'John Doe',
       token: 'tok_fin_${_uuid.v4()}',
       last4: last4,
@@ -1585,9 +1866,549 @@ class AppStore extends ChangeNotifier {
   Future<void> deleteCard(String cardId) async {
     final vault = _activeVault;
     if (vault == null) return;
+    final removedWasDefault =
+        vault.cards.any((c) => c.id == cardId && c.isDefault);
     vault.cards.removeWhere((c) => c.id == cardId);
+    if (removedWasDefault) {
+      final replacementIdx = vault.cards.indexWhere((c) => c.isUsable);
+      if (replacementIdx >= 0) {
+        vault.cards[replacementIdx] =
+            vault.cards[replacementIdx].copyWith(isDefault: true);
+      }
+    }
     await _persist();
     notifyListeners();
+  }
+
+  // ---- Online Subscriptions (Feature B: auto-renew, 3-day reminder, retry once) ----
+
+  List<UserSubscription> get subscriptions =>
+      List.unmodifiable(_activeVault?.subscriptions ?? const []);
+
+  static DateTime _nextCycleDate(DateTime from, SubscriptionCycle cycle) =>
+      cycle == SubscriptionCycle.yearly
+          ? DateTime(from.year + 1, from.month, from.day)
+          : from.add(const Duration(days: 30));
+
+  Future<({LedgerResult ledger, UserSubscription? subscription})>
+      subscribeToPlan({
+    required String serviceId,
+    required String serviceName,
+    required String category,
+    required String planName,
+    required int amountCentimes,
+    required SubscriptionCycle cycle,
+    String? paymentCardId,
+    required String paymentSourceLabel,
+    String? idempotencyKey,
+    DateTime? firstNextBillingDate,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'unauthenticated'),
+        subscription: null,
+      );
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    final subId = _uuid.v4();
+    final res = await payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: serviceName,
+      subtitle: '$planName • $paymentSourceLabel',
+      category: TxCategory.bills,
+      note: 'Subscription • $planName ($paymentSourceLabel)',
+      idempotencyKey: key,
+      providerCall: () => _subscriptionService.chargeSubscription(
+        subscriptionId: subId,
+        serviceName: serviceName,
+        amountCentimes: amountCentimes,
+        currency: 'DZD',
+        idempotencyKey: key,
+      ),
+    );
+    if (!res.success || res.wasDuplicate) {
+      return (ledger: res, subscription: null);
+    }
+    final now = _now();
+    final sub = UserSubscription(
+      id: subId,
+      userId: u.id,
+      serviceId: serviceId,
+      serviceName: serviceName,
+      category: category,
+      planName: planName,
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      cycle: cycle,
+      paymentCardId: paymentCardId,
+      paymentSourceLabel: paymentSourceLabel,
+      status: SubscriptionStatus.active,
+      autoRenew: true,
+      nextBillingDate: firstNextBillingDate ?? _nextCycleDate(now, cycle),
+      history: [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: now,
+          amountCentimes: amountCentimes,
+          currency: 'DZD',
+          status: 'paid',
+          sourceLabel: paymentSourceLabel,
+          idempotencyKey: key,
+        ),
+      ],
+    );
+    vault.subscriptions.insert(0, sub);
+    await _persist();
+    notifyListeners();
+    return (ledger: res, subscription: sub);
+  }
+
+  /// Checks active auto-renewing subscriptions due within 3 days and posts a
+  /// single reminder notification per billing cycle.
+  Future<int> checkSubscriptionReminders() async {
+    final vault = _activeVault;
+    if (vault == null) return 0;
+    final now = _now();
+    var sent = 0;
+    for (var i = 0; i < vault.subscriptions.length; i++) {
+      final s = vault.subscriptions[i];
+      if (s.isDueWithinDays(now, 3) &&
+          s.lastRemindedCycleKey != s.currentCycleKey) {
+        final daysLeft = s.nextBillingDate.difference(now).inDays.clamp(0, 3);
+        vault.notifications.insert(
+          0,
+          AppNotification(
+            id: _uuid.v4(),
+            title: 'Upcoming renewal: ${s.serviceName}',
+            body:
+                '${Money.format(s.amountCentimes, Currency.byCode(s.currency))} renews in $daysLeft day(s) via ${s.paymentSourceLabel}.',
+            date: now,
+          ),
+        );
+        vault.subscriptions[i] = s.copyWith(
+          lastRemindedCycleKey: s.currentCycleKey,
+        );
+        sent++;
+      }
+    }
+    if (sent > 0) {
+      await _persist();
+      notifyListeners();
+    }
+    return sent;
+  }
+
+  Future<void> pauseSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    if (current.status == SubscriptionStatus.cancelled) return;
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.paused,
+      autoRenew: false,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> resumeSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    if (current.status == SubscriptionStatus.cancelled) return;
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.active,
+      autoRenew: true,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> cancelSubscription(String subId) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    vault.subscriptions[idx] = current.copyWith(
+      status: SubscriptionStatus.cancelled,
+      autoRenew: false,
+    );
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Subscription cancelled',
+        body: '${current.serviceName} auto-renewal has been stopped.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> changeSubscriptionPaymentSource(
+    String subId, {
+    String? paymentCardId,
+    required String paymentSourceLabel,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) return;
+    final current = vault.subscriptions[idx];
+    vault.subscriptions[idx] = current.copyWith(
+      paymentCardId: paymentCardId,
+      clearPaymentCardId: paymentCardId == null,
+      paymentSourceLabel: paymentSourceLabel,
+      status: current.status == SubscriptionStatus.paymentFailed
+          ? SubscriptionStatus.active
+          : current.status,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Processes auto-renewal for a subscription's current billing cycle.
+  ///
+  /// Guarantees:
+  /// - Uses a deterministic cycle key (`sub_renew_<id>_<cycleDate>`) so it
+  ///   NEVER double-charges for the same billing cycle.
+  /// - On failed renewal: notifies the user and retries ONCE automatically.
+  ///   If retry fails, marks `paymentFailed` with zero dangling debit.
+  Future<({bool charged, bool retried, bool wasDuplicate, LedgerResult? ledger})>
+      processSubscriptionRenewal(
+    String subId, {
+    bool simulateFirstFailure = false,
+    bool simulateRetryFailure = false,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+    final idx = vault.subscriptions.indexWhere((s) => s.id == subId);
+    if (idx < 0) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+    final sub = vault.subscriptions[idx];
+    if (sub.status == SubscriptionStatus.cancelled ||
+        sub.status == SubscriptionStatus.paused) {
+      return (charged: false, retried: false, wasDuplicate: false, ledger: null);
+    }
+
+    final cycleIdemKey = 'sub_renew_${sub.id}_${sub.currentCycleKey}';
+    final alreadyPaid = sub.history.any(
+      (h) =>
+          h.idempotencyKey == cycleIdemKey &&
+          (h.status == 'paid' || h.status == 'retried_paid'),
+    );
+    if (alreadyPaid) {
+      return (charged: false, retried: false, wasDuplicate: true, ledger: null);
+    }
+
+    // Attempt 1
+    final attempt1 = await payExternal(
+      amountCentimes: sub.amountCentimes,
+      currency: sub.currency,
+      title: '${sub.serviceName} (Renewal)',
+      subtitle: '${sub.planName} • ${sub.paymentSourceLabel}',
+      category: TxCategory.bills,
+      note: 'Auto-renewal • cycle ${sub.currentCycleKey}',
+      idempotencyKey: '${cycleIdemKey}_try1',
+      providerCall: () async {
+        if (simulateFirstFailure) return false;
+        return _subscriptionService.chargeSubscription(
+          subscriptionId: sub.id,
+          serviceName: sub.serviceName,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          idempotencyKey: '${cycleIdemKey}_try1',
+        );
+      },
+    );
+
+    final now = _now();
+    if (attempt1.success) {
+      final updatedHistory = [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: now,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          status: 'paid',
+          sourceLabel: sub.paymentSourceLabel,
+          idempotencyKey: cycleIdemKey,
+        ),
+        ...sub.history,
+      ];
+      vault.subscriptions[idx] = sub.copyWith(
+        status: SubscriptionStatus.active,
+        nextBillingDate: _nextCycleDate(sub.nextBillingDate, sub.cycle),
+        history: updatedHistory,
+      );
+      await _persist();
+      notifyListeners();
+      return (
+        charged: true,
+        retried: false,
+        wasDuplicate: false,
+        ledger: attempt1,
+      );
+    }
+
+    // Attempt 1 failed -> notify user and retry ONCE automatically
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Renewal failed — retrying once',
+        body:
+            '${sub.serviceName} renewal failed (${attempt1.errorCode ?? 'provider_failed'}). Retrying once automatically.',
+        date: now,
+      ),
+    );
+
+    final attempt2 = await payExternal(
+      amountCentimes: sub.amountCentimes,
+      currency: sub.currency,
+      title: '${sub.serviceName} (Retry renewal)',
+      subtitle: '${sub.planName} • ${sub.paymentSourceLabel}',
+      category: TxCategory.bills,
+      note: 'Auto-renewal retry • cycle ${sub.currentCycleKey}',
+      idempotencyKey: '${cycleIdemKey}_try2',
+      providerCall: () async {
+        if (simulateRetryFailure) return false;
+        return _subscriptionService.chargeSubscription(
+          subscriptionId: sub.id,
+          serviceName: sub.serviceName,
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          idempotencyKey: '${cycleIdemKey}_try2',
+        );
+      },
+    );
+
+    if (attempt2.success) {
+      final updatedHistory = [
+        SubscriptionPaymentRecord(
+          id: _uuid.v4(),
+          date: _now(),
+          amountCentimes: sub.amountCentimes,
+          currency: sub.currency,
+          status: 'retried_paid',
+          sourceLabel: sub.paymentSourceLabel,
+          idempotencyKey: cycleIdemKey,
+        ),
+        ...sub.history,
+      ];
+      vault.subscriptions[idx] = sub.copyWith(
+        status: SubscriptionStatus.active,
+        nextBillingDate: _nextCycleDate(sub.nextBillingDate, sub.cycle),
+        history: updatedHistory,
+      );
+      vault.notifications.insert(
+        0,
+        AppNotification(
+          id: _uuid.v4(),
+          title: 'Subscription renewed on retry',
+          body: '${sub.serviceName} succeeded on automatic retry.',
+          date: _now(),
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return (
+        charged: true,
+        retried: true,
+        wasDuplicate: false,
+        ledger: attempt2,
+      );
+    }
+
+    // Both attempts failed -> mark paymentFailed & notify, zero net debit
+    final updatedHistory = [
+      SubscriptionPaymentRecord(
+        id: _uuid.v4(),
+        date: _now(),
+        amountCentimes: sub.amountCentimes,
+        currency: sub.currency,
+        status: 'failed',
+        sourceLabel: sub.paymentSourceLabel,
+        idempotencyKey: cycleIdemKey,
+      ),
+      ...sub.history,
+    ];
+    vault.subscriptions[idx] = sub.copyWith(
+      status: SubscriptionStatus.paymentFailed,
+      history: updatedHistory,
+    );
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'Subscription payment failed',
+        body:
+            '${sub.serviceName} failed after retry. Please update your payment card or top up DZD.',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return (
+      charged: false,
+      retried: true,
+      wasDuplicate: false,
+      ledger: attempt2,
+    );
+  }
+
+  // ---- Scan to Pay (Feature C: Merchant QR static & dynamic) ----
+
+  Future<LedgerResult> payMerchantQr({
+    required FineaseQrPayload merchantPayload,
+    required int amountCentimes,
+    String? paymentSourceLabel,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) async {
+    if (merchantPayload.kind != 'merchant' || amountCentimes <= 0) {
+      return const LedgerResult(success: false, errorCode: 'invalid_merchant_qr');
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    final qrMode = merchantPayload.isDynamic ? 'Dynamic QR' : 'Static QR';
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: merchantPayload.currency ?? 'DZD',
+      title: merchantPayload.displayName,
+      subtitle: '$qrMode • ${merchantPayload.identifier} (Demo)',
+      category: TxCategory.shopping,
+      note: 'Merchant QR payment ($qrMode)$sourceSuffix',
+      idempotencyKey: key,
+      providerCall: () async => !simulateProviderFailure,
+    );
+  }
+
+  // ---- Tap to Pay (Feature D: Simulated Contactless behind ContactlessService) ----
+
+  bool tapRequiresPin(int amountCentimes) =>
+      amountCentimes > tapToPayPinThresholdCentimes;
+
+  Future<void> updateTapToPayLimits({
+    int? perTapLimitCentimes,
+    int? pinRequiredAboveCentimes,
+  }) async {
+    if (perTapLimitCentimes != null && perTapLimitCentimes > 0) {
+      tapToPayLimitCentimes = perTapLimitCentimes;
+    }
+    if (pinRequiredAboveCentimes != null && pinRequiredAboveCentimes >= 0) {
+      tapToPayPinThresholdCentimes =
+          pinRequiredAboveCentimes.clamp(0, tapToPayLimitCentimes);
+    }
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Executes a simulated Tap to Pay transaction behind [ContactlessService].
+  /// No real NFC card emulation; enforces per-tap limit, card contactless flag,
+  /// PIN/biometric threshold, idempotency, and automatic refund on decline.
+  Future<({LedgerResult ledger, ContactlessAuthResult auth})>
+      executeSimulatedTapToPay({
+    required String cardId,
+    required String terminalName,
+    required int amountCentimes,
+    required bool pinOrBiometricVerified,
+    String currency = 'DZD',
+    String? idempotencyKey,
+    bool simulateFailure = false,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'unauthenticated'),
+        auth: const ContactlessAuthResult(
+          approved: false,
+          declineReason: 'unauthenticated',
+        ),
+      );
+    }
+    final card = vault.cards.where((c) => c.id == cardId).firstOrNull;
+    if (card == null) {
+      return (
+        ledger: const LedgerResult(success: false, errorCode: 'card_not_found'),
+        auth: const ContactlessAuthResult(
+          approved: false,
+          declineReason: 'card_not_found',
+        ),
+      );
+    }
+
+    // Pre-check contactless rules before touching wallet balance
+    final key = idempotencyKey ?? _uuid.v4();
+    if (!card.isUsable ||
+        !card.contactless ||
+        amountCentimes <= 0 ||
+        amountCentimes > tapToPayLimitCentimes ||
+        (amountCentimes > tapToPayPinThresholdCentimes &&
+            !pinOrBiometricVerified)) {
+      final preAuth = await _contactlessService.authorizeTap(
+        card: card,
+        terminalName: terminalName,
+        amountCentimes: amountCentimes,
+        currency: currency,
+        perTapLimitCentimes: tapToPayLimitCentimes,
+        pinRequiredAboveCentimes: tapToPayPinThresholdCentimes,
+        pinOrBiometricVerified: pinOrBiometricVerified,
+        idempotencyKey: key,
+        simulateFailure: simulateFailure,
+      );
+      return (
+        ledger: LedgerResult(
+          success: false,
+          errorCode: preAuth.declineReason ?? 'declined',
+        ),
+        auth: preAuth,
+      );
+    }
+
+    ContactlessAuthResult authResult = const ContactlessAuthResult(
+      approved: false,
+      declineReason: 'declined',
+    );
+    final ledgerRes = await payExternal(
+      amountCentimes: amountCentimes,
+      currency: currency,
+      title: terminalName,
+      subtitle: 'Tap to Pay • ${card.displayName} •••• ${card.safeLast4} (Demo)',
+      category: TxCategory.shopping,
+      note: 'Simulated contactless payment (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        authResult = await _contactlessService.authorizeTap(
+          card: card,
+          terminalName: terminalName,
+          amountCentimes: amountCentimes,
+          currency: currency,
+          perTapLimitCentimes: tapToPayLimitCentimes,
+          pinRequiredAboveCentimes: tapToPayPinThresholdCentimes,
+          pinOrBiometricVerified: pinOrBiometricVerified,
+          idempotencyKey: key,
+          simulateFailure: simulateFailure,
+        );
+        return authResult.approved;
+      },
+    );
+    return (ledger: ledgerRes, auth: authResult);
   }
 
   // ---- Scheduled deposits & notifications & profile ----
@@ -1632,6 +2453,101 @@ class AppStore extends ChangeNotifier {
     if (idx < 0) return;
     vault.scheduledDeposits[idx] = vault.scheduledDeposits[idx]
         .copyWith(active: !vault.scheduledDeposits[idx].active);
+    await _persist();
+    notifyListeners();
+  }
+
+  // ---- Beneficiaries (Contacts), Notifications & Change 6-digit PIN ----
+
+  Future<PinVerifyResult> changePin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    if (!RegExp(r'^\d{6}$').hasMatch(newPin)) {
+      return const PinVerifyResult(
+        success: false,
+        errorCode: 'invalid_new_pin',
+      );
+    }
+    final check = await verifyPinDetailed(currentPin);
+    if (!check.success) return check;
+    final ok = await setPin(newPin);
+    return PinVerifyResult(
+      success: ok,
+      errorCode: ok ? null : 'pin_update_failed',
+    );
+  }
+
+  Future<Contact?> addContact({
+    required String name,
+    required String accountNumber,
+    String? bank,
+  }) async {
+    final vault = _activeVault;
+    final trimmedName = name.trim();
+    final trimmedAcc = accountNumber.trim();
+    if (vault == null || trimmedName.isEmpty || trimmedAcc.isEmpty) return null;
+    final contact = Contact(
+      id: _uuid.v4(),
+      name: trimmedName,
+      accountNumber: trimmedAcc,
+      bank: bank?.trim().isNotEmpty == true ? bank!.trim() : 'Finease Demo',
+    );
+    vault.contacts.insert(0, contact);
+    await _persist();
+    notifyListeners();
+    return contact;
+  }
+
+  Future<bool> updateContact({
+    required String id,
+    required String name,
+    required String accountNumber,
+    String? bank,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.contacts.indexWhere((c) => c.id == id);
+    if (idx < 0) return false;
+    final trimmedName = name.trim();
+    final trimmedAcc = accountNumber.trim();
+    if (trimmedName.isEmpty || trimmedAcc.isEmpty) return false;
+    vault.contacts[idx] = Contact(
+      id: id,
+      name: trimmedName,
+      accountNumber: trimmedAcc,
+      bank: bank?.trim().isNotEmpty == true ? bank!.trim() : vault.contacts[idx].bank,
+    );
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> deleteContact(String id) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final before = vault.contacts.length;
+    vault.contacts.removeWhere((c) => c.id == id);
+    if (vault.contacts.length == before) return false;
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> markNotificationRead(String id) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.notifications.indexWhere((n) => n.id == id);
+    if (idx < 0 || vault.notifications[idx].read) return;
+    vault.notifications[idx] = vault.notifications[idx].copyWith(read: true);
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> clearReadNotifications() async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    vault.notifications.removeWhere((n) => n.read);
     await _persist();
     notifyListeners();
   }

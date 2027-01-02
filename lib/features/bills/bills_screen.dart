@@ -9,6 +9,7 @@ import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
+import '../../shared/widgets/payment_source_picker.dart';
 import '../wallet/transaction_receipt_sheet.dart';
 
 /// Algérie Télécom (ADSL / Fibre) bills and Algérie Poste CCP (20-digit RIP)
@@ -34,6 +35,7 @@ class _BillsScreenState extends State<BillsScreen> {
 
   TelecomSubscriberInfo? _fetchedBill;
   CcpAccountInfo? _verifiedCcp;
+  String? _selectedCardId;
   String? _error;
   bool _busy = false;
   bool _simulateFailure = false;
@@ -91,12 +93,18 @@ class _BillsScreenState extends State<BillsScreen> {
       return;
     }
 
+    final sourceLabel = PaymentSourcePicker.describeSource(
+      context,
+      store,
+      _selectedCardId,
+    );
     final confirmed = await _showReviewSheet(
       title: context.tr('bills_telecom_tab'),
       rows: [
         (context.tr('bills_subscriber'), bill.subscriberName),
         (context.tr('bills_plan'), bill.planName),
         (context.tr('bills_line_label'), bill.lineNumber),
+        (context.tr('payment_source_title'), sourceLabel),
         (context.tr('bills_amount_due'), Money.format(bill.amountCentimes, dzd)),
       ],
     );
@@ -108,6 +116,7 @@ class _BillsScreenState extends State<BillsScreen> {
     setState(() => _busy = true);
     final res = await store.payTelecomBill(
       bill: bill,
+      paymentSourceLabel: _selectedCardId != null ? sourceLabel : null,
       idempotencyKey: _idempotencyKey,
       simulateProviderFailure: _simulateFailure,
     );
@@ -145,11 +154,17 @@ class _BillsScreenState extends State<BillsScreen> {
       return;
     }
 
+    final sourceLabel = PaymentSourcePicker.describeSource(
+      context,
+      store,
+      _selectedCardId,
+    );
     final confirmed = await _showReviewSheet(
       title: context.tr('bills_ccp_tab'),
       rows: [
         (context.tr('bills_ccp_holder'), ccp.holderName),
         ('RIP', ccp.rip20),
+        (context.tr('payment_source_title'), sourceLabel),
         (context.tr('bills_amount_due'), Money.format(amountCentimes, dzd)),
         if (_ccpNoteCtrl.text.trim().isNotEmpty)
           (context.tr('receipt_note'), _ccpNoteCtrl.text.trim()),
@@ -165,6 +180,7 @@ class _BillsScreenState extends State<BillsScreen> {
       recipient: ccp,
       amountCentimes: amountCentimes,
       note: _ccpNoteCtrl.text,
+      paymentSourceLabel: _selectedCardId != null ? sourceLabel : null,
       idempotencyKey: _idempotencyKey,
       simulateProviderFailure: _simulateFailure,
     );
@@ -486,6 +502,13 @@ class _BillsScreenState extends State<BillsScreen> {
                     ],
                   ],
 
+                  const SizedBox(height: 14),
+                  const SizedBox(height: 14),
+                  PaymentSourcePicker(
+                    store: store,
+                    selectedCardId: _selectedCardId,
+                    onChanged: (id) => setState(() => _selectedCardId = id),
+                  ),
                   const SizedBox(height: 14),
                   Material(
                     color: AppColors.white,

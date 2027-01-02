@@ -9,13 +9,18 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../bills/bills_screen.dart';
+import '../cards/tap_to_pay_screen.dart';
 import '../home/home_screen.dart';
-import '../qr/qr_scanner_screen.dart';
+import '../qr/demo_merchant_qr_screen.dart';
 import '../qr/receive_qr_screen.dart';
+import '../qr/scan_to_pay_screen.dart';
+import '../subscriptions/subscriptions_screen.dart';
 import '../topup/phone_topup_screen.dart';
+import 'beneficiaries_screen.dart';
 import 'transfer_form_screen.dart';
 
-/// Transfer hub tab matching Figma `Transfer overall screen` (`188:12357`).
+/// Transfer hub tab matching Figma `Transfer overall screen` (`188:12357`),
+/// enriched with a structured FinEase icon service grid.
 class TransferOverallScreen extends StatefulWidget {
   const TransferOverallScreen({super.key});
 
@@ -65,7 +70,15 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(context.tr('transfer'), style: AppText.largeTitle),
+                  Expanded(
+                    child: Text(
+                      context.tr('transfer'),
+                      style: AppText.largeTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
@@ -134,99 +147,153 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
 
             const SizedBox(height: 12),
 
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SecondaryButton(
-                      height: 40,
-                      label: context.tr('scan_qr'),
-                      onPressed: () async {
-                        final demoSample = const FineaseQrPayload(
-                          kind: 'p2p',
-                          identifier: '160098765432',
-                          displayName: 'Yasmine Mansouri',
-                          phone: '+213661102030',
-                          amountCentimes: 250000,
-                          currency: 'DZD',
-                        ).encode();
-                        final raw = await Navigator.of(context).push<String>(
-                          MaterialPageRoute(
-                            builder: (_) => QrScannerScreen(
-                              title: context.tr('scan_qr'),
-                              demoSamplePayload: demoSample,
-                            ),
-                          ),
-                        );
-                        if (!context.mounted || raw == null) return;
-                        final found = await store.lookupRecipient(raw);
-                        if (!context.mounted || found == null) return;
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => TransferFormScreen(
-                              initialVerifiedRecipient: found,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SecondaryButton(
-                      height: 40,
-                      label: context.tr('receive_qr_short'),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const ReceiveQrScreen(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 8),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SecondaryButton(
-                      height: 40,
-                      label: context.tr('bills_ccp_title'),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const BillsScreen()),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SecondaryButton(
-                      height: 40,
-                      label: context.tr('phone_topup_title'),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const PhoneTopUpScreen(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                 children: [
+                  // Structured Real-Icon Services Card (2 rows x 4 crisp tiles)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.stroke),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.qr_code_scanner_rounded,
+                                label: context.tr('stp_title'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const ScanToPayScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.qr_code_2_rounded,
+                                label: context.tr('receive_qr_short'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const ReceiveQrScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.receipt_long_rounded,
+                                label: context.tr('bills_ccp_title'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const BillsScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.smartphone_rounded,
+                                label: context.tr('phone_topup_title'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const PhoneTopUpScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.subscriptions_rounded,
+                                label: context.tr('sub_title'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const SubscriptionsScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.contactless_rounded,
+                                label: context.tr('svc_tap_short'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const TapToPayScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.storefront_rounded,
+                                label: context.tr('svc_merchant_short'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        const DemoMerchantQrScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ServiceIconTile(
+                                icon: Icons.people_outline_rounded,
+                                label: context.tr('ben_title'),
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const BeneficiariesScreen(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
                   if (_tab == 0) ...[
-                    Text(context.tr('contacts'), style: AppText.footnoteSemibold),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          context.tr('contacts'),
+                          style: AppText.footnoteSemibold,
+                        ),
+                        GestureDetector(
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const BeneficiariesScreen(),
+                            ),
+                          ),
+                          child: Text(
+                            context.tr('ben_manage'),
+                            style: AppText.caption1.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 10),
                     SizedBox(
                       height: 86,
@@ -372,6 +439,55 @@ class _TransferOverallScreenState extends State<TransferOverallScreen> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ServiceIconTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _ServiceIconTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: const BoxDecoration(
+                color: AppColors.primaryLight,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 22, color: AppColors.primary),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppText.caption1.copyWith(
+                fontSize: 10.5,
+                color: AppColors.heading,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
