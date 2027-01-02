@@ -2250,6 +2250,36 @@ class AppStore extends ChangeNotifier {
     );
   }
 
+  // ---- Scan to Pay (Feature C: Merchant QR static & dynamic) ----
+
+  Future<LedgerResult> payMerchantQr({
+    required FineaseQrPayload merchantPayload,
+    required int amountCentimes,
+    String? paymentSourceLabel,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) async {
+    if (merchantPayload.kind != 'merchant' || amountCentimes <= 0) {
+      return const LedgerResult(success: false, errorCode: 'invalid_merchant_qr');
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    final qrMode = merchantPayload.isDynamic ? 'Dynamic QR' : 'Static QR';
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: merchantPayload.currency ?? 'DZD',
+      title: merchantPayload.displayName,
+      subtitle: '$qrMode • ${merchantPayload.identifier} (Demo)',
+      category: TxCategory.shopping,
+      note: 'Merchant QR payment ($qrMode)$sourceSuffix',
+      idempotencyKey: key,
+      providerCall: () async => !simulateProviderFailure,
+    );
+  }
+
   // ---- Scheduled deposits & notifications & profile ----
 
   Future<void> addScheduledDeposit({

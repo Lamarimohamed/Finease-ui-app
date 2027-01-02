@@ -335,7 +335,12 @@ class FinEaseTopBar extends StatelessWidget {
                       ),
                     )
                   : (title != null
-                      ? Text(title!, style: AppText.heading)
+                      ? Text(
+                          title!,
+                          style: AppText.heading,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
                       : const SizedBox.shrink()),
             ),
           ),
