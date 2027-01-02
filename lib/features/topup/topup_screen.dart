@@ -260,13 +260,20 @@ class _TopUpScreenState extends State<TopUpScreen> {
     final cur = store.currencyObj;
     final isAr = context.isArabic;
 
+    final defaultId = store.defaultPaymentCard?.id;
+    final orderedCards = [...store.usablePaymentCards]
+      ..sort((a, b) {
+        if (a.id == defaultId) return -1;
+        if (b.id == defaultId) return 1;
+        return 0;
+      });
     final cardOptions = <String>[
+      ...orderedCards.map((c) {
+        final star = c.id == defaultId ? ' ★' : '';
+        return '${c.displayName} •••• ${c.safeLast4}$star';
+      }),
       'Edahabia (Demo) •••• 6011',
       'CIB (Demo) •••• 8842',
-      ...store.cards.map(
-        (c) =>
-            '${c.kind == CardKind.physical ? 'Finease Physical' : 'Finease Virtual'} •••• ${c.safeLast4}',
-      ),
     ];
     final activeCardLabel =
         cardOptions.contains(_selectedCardLabel) ? _selectedCardLabel! : cardOptions.first;

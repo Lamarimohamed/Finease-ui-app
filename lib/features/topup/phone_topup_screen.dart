@@ -9,6 +9,7 @@ import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
+import '../../shared/widgets/payment_source_picker.dart';
 import '../wallet/transaction_receipt_sheet.dart';
 
 /// Algerian prepaid mobile top-up screen (Mobilis 06, Djezzy 07, Ooredoo 05)
@@ -26,6 +27,7 @@ class _PhoneTopUpScreenState extends State<PhoneTopUpScreen> {
 
   final _phoneCtrl = TextEditingController();
   final _amountCtrl = TextEditingController(text: '500');
+  String? _selectedCardId;
   bool _simulateFailure = false;
   bool _busy = false;
   String _idempotencyKey = _uuid.v4();
@@ -59,6 +61,11 @@ class _PhoneTopUpScreenState extends State<PhoneTopUpScreen> {
     }
 
     final localPhone = PhoneTopUpService.normalizeLocalMobile(_phoneCtrl.text);
+    final sourceLabel = PaymentSourcePicker.describeSource(
+      context,
+      store,
+      _selectedCardId,
+    );
 
     // Review sheet
     final confirmed = await showModalBottomSheet<bool>(
@@ -74,6 +81,7 @@ class _PhoneTopUpScreenState extends State<PhoneTopUpScreen> {
               const SizedBox(height: 14),
               _ReviewLine(context.tr('phone_topup_operator'), '${op.displayName} (Demo)'),
               _ReviewLine(context.tr('phone_number'), localPhone),
+              _ReviewLine(context.tr('payment_source_title'), sourceLabel),
               _ReviewLine(context.tr('phone_topup_amount'), Money.format(amt, dzd)),
               _ReviewLine('Fee', context.tr('free_fee')),
               const SizedBox(height: 18),
@@ -108,6 +116,7 @@ class _PhoneTopUpScreenState extends State<PhoneTopUpScreen> {
     final res = await store.executePhoneTopUp(
       rawPhone: localPhone,
       amountCentimes: amt,
+      paymentSourceLabel: _selectedCardId != null ? sourceLabel : null,
       idempotencyKey: _idempotencyKey,
       simulateProviderFailure: _simulateFailure,
     );
@@ -250,6 +259,12 @@ class _PhoneTopUpScreenState extends State<PhoneTopUpScreen> {
                         ),
                       );
                     }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  PaymentSourcePicker(
+                    store: store,
+                    selectedCardId: _selectedCardId,
+                    onChanged: (id) => setState(() => _selectedCardId = id),
                   ),
                   const SizedBox(height: 14),
                   Material(

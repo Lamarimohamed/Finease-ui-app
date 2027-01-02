@@ -1267,19 +1267,24 @@ class AppStore extends ChangeNotifier {
 
   Future<LedgerResult> payTelecomBill({
     required TelecomSubscriberInfo bill,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) {
     final key = idempotencyKey ?? _uuid.v4();
     final kindLabel =
         bill.serviceType == TelecomServiceType.fibre ? 'Fibre' : 'ADSL';
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
     return payExternal(
       amountCentimes: bill.amountCentimes,
       currency: 'DZD',
       title: 'Algérie Télécom $kindLabel',
       subtitle: '${bill.subscriberName} • ${bill.lineNumber} (Demo)',
       category: TxCategory.bills,
-      note: '${bill.planName} • Ref ${bill.reference}',
+      note: '${bill.planName} • Ref ${bill.reference}$sourceSuffix',
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1295,17 +1300,23 @@ class AppStore extends ChangeNotifier {
     required CcpAccountInfo recipient,
     required int amountCentimes,
     String? note,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) {
     final key = idempotencyKey ?? _uuid.v4();
+    final baseNote =
+        note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)';
+    final fullNote = paymentSourceLabel?.trim().isNotEmpty == true
+        ? '$baseNote • Via ${paymentSourceLabel!.trim()}'
+        : baseNote;
     return payExternal(
       amountCentimes: amountCentimes,
       currency: 'DZD',
       title: 'CCP • ${recipient.holderName}',
       subtitle: 'RIP ••••${recipient.rip20.substring(16)} (Demo)',
       category: TxCategory.transfers,
-      note: note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)',
+      note: fullNote,
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1323,6 +1334,7 @@ class AppStore extends ChangeNotifier {
   Future<LedgerResult> executePhoneTopUp({
     required String rawPhone,
     required int amountCentimes,
+    String? paymentSourceLabel,
     String? idempotencyKey,
     bool simulateProviderFailure = false,
   }) async {
@@ -1332,13 +1344,17 @@ class AppStore extends ChangeNotifier {
       return const LedgerResult(success: false, errorCode: 'invalid_phone');
     }
     final key = idempotencyKey ?? _uuid.v4();
+    final sourceSuffix =
+        paymentSourceLabel?.trim().isNotEmpty == true
+            ? ' • Via ${paymentSourceLabel!.trim()}'
+            : '';
     return payExternal(
       amountCentimes: amountCentimes,
       currency: 'DZD',
       title: '${operator.displayName} Top-Up',
       subtitle: '$localPhone (Demo)',
       category: TxCategory.bills,
-      note: 'Mobile recharge • ${operator.displayName} (Demo)',
+      note: 'Mobile recharge • ${operator.displayName} (Demo)$sourceSuffix',
       idempotencyKey: key,
       providerCall: () async {
         if (simulateProviderFailure) return false;
@@ -1508,6 +1524,53 @@ class AppStore extends ChangeNotifier {
   /// Linked external cards (Edahabia, CIB, Visa).
   List<PaymentCard> get linkedCards =>
       cards.where((c) => c.isLinked).toList(growable: false);
+
+  /// Default payment card (prefers explicit `isDefault` usable card, falls back to first usable).
+  PaymentCard? get defaultPaymentCard {
+    final usable = usablePaymentCards;
+    if (usable.isEmpty) return null;
+    for (final c in usable) {
+      if (c.isDefault) return c;
+    }
+    return usable.first;
+  }
+
+  /// Marks [cardId] as the user's default payment card.
+  Future<bool> setDefaultCard(String cardId) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0 || !vault.cards[idx].isUsable) return false;
+    for (var i = 0; i < vault.cards.length; i++) {
+      vault.cards[i] = vault.cards[i].copyWith(isDefault: i == idx);
+    }
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Renames a saved card by setting or clearing its nickname.
+  Future<bool> renameCard(String cardId, String nickname) async {
+    final vault = _activeVault;
+    if (vault == null) return false;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
+    if (idx < 0) return false;
+    final trimmed = nickname.trim();
+    vault.cards[idx] = trimmed.isEmpty
+        ? vault.cards[idx].copyWith(clearNickname: true)
+        : vault.cards[idx].copyWith(nickname: trimmed);
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  /// Removes a card only after verifying the user's 6-digit transaction PIN.
+  Future<PinVerifyResult> removeCardWithPin(String cardId, String pin) async {
+    final verify = await verifyPinDetailed(pin);
+    if (!verify.success) return verify;
+    await deleteCard(cardId);
+    return verify;
+  }
 
   Future<void> toggleFreezeCard(String cardId) async {
     final vault = _activeVault;

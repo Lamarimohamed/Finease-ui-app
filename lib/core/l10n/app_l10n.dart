@@ -396,6 +396,21 @@ class AppL10n {
       'card_report_lost_confirm': 'This card will be permanently disabled for online, contactless, and ATM payments. Continue?',
       'card_reported_lost_msg': 'Card permanently blocked as lost.',
       'card_services_section': 'Card services',
+      // My Cards Wallet (Feature A)
+      'cards_wallet_title': 'My Cards Wallet',
+      'cards_wallet_sub': 'All Finease, Edahabia, CIB & Visa cards',
+      'cards_wallet_empty': 'No cards in this category yet. Link an Edahabia, CIB, or Visa card to get started.',
+      'card_default_badge': 'Default',
+      'card_set_default': 'Set default',
+      'card_rename': 'Rename',
+      'card_renamed_msg': 'Card nickname updated',
+      'card_remove': 'Remove',
+      'card_remove_pin_title': 'Confirm card removal',
+      'card_removed_msg': 'Card removed from wallet',
+      'card_keep_one_msg': 'Keep at least one card in your wallet.',
+      'payment_source_title': 'Payment source',
+      'wallet_source_label': 'Finease Wallet',
+      'save': 'Save',
     },
     'ar': {
       // Splash & Onboarding
@@ -788,6 +803,21 @@ class AppL10n {
       'card_report_lost_confirm': 'سيتم تعطيل هذه البطاقة نهائياً للدفع عبر الإنترنت واللاتلامسي وأجهزة الصراف. متابعة؟',
       'card_reported_lost_msg': 'تم حظر البطاقة نهائياً كمفقودة.',
       'card_services_section': 'خدمات البطاقات',
+      // My Cards Wallet (Feature A)
+      'cards_wallet_title': 'محفظة بطاقاتي',
+      'cards_wallet_sub': 'كل بطاقات FinEase والذهبية وCIB وفيزا',
+      'cards_wallet_empty': 'لا توجد بطاقات في هذه الفئة بعد. اربط بطاقة الذهبية أو CIB أو فيزا للبدء.',
+      'card_default_badge': 'افتراضية',
+      'card_set_default': 'تعيين افتراضية',
+      'card_rename': 'تسمية',
+      'card_renamed_msg': 'تم تحديث اسم البطاقة',
+      'card_remove': 'إزالة',
+      'card_remove_pin_title': 'تأكيد إزالة البطاقة',
+      'card_removed_msg': 'تمت إزالة البطاقة من المحفظة',
+      'card_keep_one_msg': 'يجب الاحتفاظ ببطاقة واحدة على الأقل في محفظتك.',
+      'payment_source_title': 'وسيلة الدفع',
+      'wallet_source_label': 'محفظة FinEase',
+      'save': 'حفظ',
     },
   };
 

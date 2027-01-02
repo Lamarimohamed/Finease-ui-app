@@ -10,6 +10,7 @@ import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../shared/widgets/finease_widgets.dart';
 import '../home/home_screen.dart';
+import 'cards_wallet_screen.dart';
 import 'link_card_screen.dart';
 import 'order_physical_card_screen.dart';
 
@@ -354,36 +355,70 @@ class _CardsScreenState extends State<CardsScreen> {
                           borderRadius: BorderRadius.circular(12),
                           side: const BorderSide(color: AppColors.stroke),
                         ),
-                        child: ListTile(
-                          leading: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: const BoxDecoration(
-                              color: AppColors.primaryLight,
-                              shape: BoxShape.circle,
+                        child: Column(
+                          children: [
+                            ListTile(
+                              leading: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primaryLight,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.wallet_rounded,
+                                  color: AppColors.primary,
+                                  size: 20,
+                                ),
+                              ),
+                              title: Text(
+                                context.tr('cards_wallet_title'),
+                                style: AppText.subheadingSemibold,
+                              ),
+                              subtitle: Text(
+                                '${store.cards.length} • ${context.tr('cards_wallet_sub')}',
+                                style: AppText.caption1,
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const CardsWalletScreen(),
+                                ),
+                              ),
                             ),
-                            child: const Icon(
-                              Icons.add_card_rounded,
-                              color: AppColors.primary,
-                              size: 20,
+                            const Divider(height: 1),
+                            ListTile(
+                              leading: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primaryLight,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.add_card_rounded,
+                                  color: AppColors.primary,
+                                  size: 20,
+                                ),
+                              ),
+                              title: Text(
+                                context.tr('card_link_title'),
+                                style: AppText.subheadingSemibold,
+                              ),
+                              subtitle: Text(
+                                store.linkedCards.isEmpty
+                                    ? context.tr('card_link_sub')
+                                    : '${store.linkedCards.length} • ${context.tr('card_link_sub')}',
+                                style: AppText.caption1,
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LinkCardScreen(),
+                                ),
+                              ),
                             ),
-                          ),
-                          title: Text(
-                            context.tr('card_link_title'),
-                            style: AppText.subheadingSemibold,
-                          ),
-                          subtitle: Text(
-                            store.linkedCards.isEmpty
-                                ? context.tr('card_link_sub')
-                                : '${store.linkedCards.length} • ${context.tr('card_link_sub')}',
-                            style: AppText.caption1,
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => const LinkCardScreen(),
-                            ),
-                          ),
+                          ],
                         ),
                       ),
                     ],
