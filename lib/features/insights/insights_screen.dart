@@ -1,9 +1,9 @@
 import 'package:fl_chart/fl_chart.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -26,9 +26,32 @@ class _InsightsScreenState extends State<InsightsScreen> {
   int _selectedMonth = 5; // 0..5 (Jul..Dec)
 
   static const _months = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  static const _monthsAr = ['يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
-  static const _baseMonthlyExpense = [1850.0, 2600.0, 2100.0, 2850.0, 2300.0, 0.0];
-  static const _baseMonthlyIncome = [3200.0, 3400.0, 2900.0, 3800.0, 3500.0, 0.0];
+  static const _monthsAr = [
+    'يوليو',
+    'أغسطس',
+    'سبتمبر',
+    'أكتوبر',
+    'نوفمبر',
+    'ديسمبر',
+  ];
+
+  /// Demo historical monthly totals stored in integer centimes.
+  static const _baseMonthlyExpenseCentimes = [
+    185000,
+    260000,
+    210000,
+    285000,
+    230000,
+    0,
+  ];
+  static const _baseMonthlyIncomeCentimes = [
+    320000,
+    340000,
+    290000,
+    380000,
+    350000,
+    0,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -36,26 +59,30 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final cur = store.currencyObj;
     final months = context.isArabic ? _monthsAr : _months;
 
-    final liveExpense = store.totalSpent(cur.code);
-    final liveIncome = store.totalIncome(cur.code);
+    final liveExpenseCentimes = store.totalSpentCentimes(cur.code);
+    final liveIncomeCentimes = store.totalIncomeCentimes(cur.code);
 
-    final monthly = List<double>.generate(6, (i) {
+    final monthlyCentimes = List<int>.generate(6, (i) {
       if (i == 5) {
         return _mode == 0
-            ? (liveExpense > 0 ? liveExpense : 520.0)
-            : (liveIncome > 0 ? liveIncome : 1500.0);
+            ? (liveExpenseCentimes > 0 ? liveExpenseCentimes : 52000)
+            : (liveIncomeCentimes > 0 ? liveIncomeCentimes : 150000);
       }
-      return _mode == 0 ? _baseMonthlyExpense[i] : _baseMonthlyIncome[i];
+      return _mode == 0
+          ? _baseMonthlyExpenseCentimes[i]
+          : _baseMonthlyIncomeCentimes[i];
     });
 
-    final average = monthly.reduce((a, b) => a + b) / monthly.length;
-    final selectedAmount = monthly[_selectedMonth];
-    final maxY = (monthly.reduce((a, b) => a > b ? a : b) * 1.2)
-        .clamp(1000.0, 10000.0);
+    final totalMonthly = monthlyCentimes.reduce((a, b) => a + b);
+    final averageCentimes = totalMonthly ~/ monthlyCentimes.length;
+    final selectedCentimes = monthlyCentimes[_selectedMonth];
+    final maxCentimes = monthlyCentimes.reduce((a, b) => a > b ? a : b);
+    final maxY =
+        (Money.toDisplayDouble(maxCentimes) * 1.2).clamp(1000.0, 100000.0);
 
-    // Live spending by category
-    final byCat = store.spendingByCategory(cur.code);
-    final totalCat = byCat.values.fold(0.0, (a, b) => a + b);
+    // Live spending by category (integer centimes)
+    final byCat = store.spendingByCategoryCentimes(cur.code);
+    final totalCatCentimes = byCat.values.fold<int>(0, (a, b) => a + b);
     final sortedCats = byCat.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
@@ -96,7 +123,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${cur.symbol}${NumberFormat('#,##0.00').format(selectedAmount)}',
+                              Money.format(selectedCentimes, cur),
                               style:
                                   AppText.title2.copyWith(fontFamily: 'Satoshi'),
                               overflow: TextOverflow.ellipsis,
@@ -115,7 +142,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '${cur.symbol}${NumberFormat('#,##0.00').format(average)}',
+                              Money.format(averageCentimes, cur),
                               style: AppText.subheadingSemibold.copyWith(
                                 fontFamily: 'Satoshi',
                                 color: AppColors.primary,
@@ -205,13 +232,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                             ),
                           ),
                         ),
-                        barGroups: List.generate(monthly.length, (i) {
+                        barGroups: List.generate(monthlyCentimes.length, (i) {
                           final active = i == _selectedMonth;
                           return BarChartGroupData(
                             x: i,
                             barRods: [
                               BarChartRodData(
-                                toY: monthly[i],
+                                toY: Money.toDisplayDouble(monthlyCentimes[i]),
                                 width: 22,
                                 borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(8),
@@ -237,16 +264,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
               children: [
                 Expanded(
                   child: _KpiCard(
-                    value:
-                        '${cur.symbol}${NumberFormat('#,##0.00').format(average)}',
+                    value: Money.format(averageCentimes, cur),
                     label: context.tr('avg_monthly_spending'),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: _KpiCard(
-                    value:
-                        '${cur.symbol}${NumberFormat('#,##0.00').format(liveExpense)}',
+                    value: Money.format(liveExpenseCentimes, cur),
                     label: context.tr('spending_this_month'),
                     highlight: true,
                   ),
@@ -281,8 +306,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 child: Column(
                   children: sortedCats.asMap().entries.map((entry) {
                     final cat = entry.value.key;
-                    final amt = entry.value.value;
-                    final pct = totalCat > 0 ? (amt / totalCat * 100) : 0.0;
+                    final amtCentimes = entry.value.value;
+                    final pct = totalCatCentimes > 0
+                        ? (amtCentimes * 100 / totalCatCentimes)
+                        : 0.0;
                     final isLast = entry.key == sortedCats.length - 1;
                     return Column(
                       children: [
@@ -321,7 +348,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                 ),
                               ),
                               Text(
-                                '${cur.symbol}${NumberFormat('#,##0.00').format(amt)}',
+                                Money.format(amtCentimes, cur),
                                 style: AppText.subheadingSemibold.copyWith(
                                   fontFamily: 'Satoshi',
                                 ),

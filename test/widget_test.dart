@@ -3,6 +3,8 @@ import 'package:finease/features/exchange/exchange_screen.dart';
 import 'package:finease/features/topup/topup_screen.dart';
 import 'package:finease/features/transfer/transfer_form_screen.dart';
 import 'package:finease/main.dart';
+import 'package:finease/services/secret_storage.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -11,11 +13,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
   });
 
   test('AppStore handles login, top-up, transfer, exchange, locale, and card freeze',
       () async {
-    final store = AppStore();
+    final store = AppStore(secrets: InMemorySecretStorage());
     await store.init();
 
     // Demo login
@@ -27,44 +30,47 @@ void main() {
     await store.setLocale('ar');
     expect(store.localeCode, 'ar');
 
-    final startUsd = store.balances['USD']!;
+    final startUsd = store.balancesCentimes['USD']!;
 
-    // Top-up
-    await store.topUp(
-      amount: 500,
+    // Top-up ($500.00 = 50000 centimes)
+    final topUpRes = await store.topUp(
+      amountCentimes: 50000,
       currency: 'USD',
-      methodLabel: 'Visa •••• 4242',
+      methodLabel: 'Demo Card •••• 4242',
     );
-    expect(store.balances['USD'], closeTo(startUsd + 500, 0.01));
+    expect(topUpRes.success, isTrue);
+    expect(store.balancesCentimes['USD'], startUsd + 50000);
 
-    // Transfer
-    final tx = await store.sendTransfer(
+    // Transfer ($100.00 = 10000 centimes)
+    final txRes = await store.sendTransfer(
       recipientName: 'Kristin Watson',
       recipientAccount: '851593578426',
-      amount: 100,
+      amountCentimes: 10000,
       currency: 'USD',
     );
-    expect(tx, isNotNull);
-    expect(store.balances['USD'], closeTo(startUsd + 400, 0.01));
+    expect(txRes.success, isTrue);
+    expect(txRes.transaction, isNotNull);
+    expect(store.balancesCentimes['USD'], startUsd + 40000);
 
-    // Exchange USD -> EUR
-    final startEur = store.balances['EUR']!;
-    final ex = await store.exchangeCurrency(
+    // Exchange $100.00 USD -> EUR (rate 0.85 => €85.00 = 8500 centimes)
+    final startEur = store.balancesCentimes['EUR']!;
+    final exRes = await store.exchangeCurrency(
       fromCode: 'USD',
       toCode: 'EUR',
-      fromAmount: 100,
+      fromAmountCentimes: 10000,
     );
-    expect(ex, isNotNull);
-    expect(store.balances['USD'], closeTo(startUsd + 300, 0.01));
-    expect(store.balances['EUR'], closeTo(startEur + 85, 0.01));
+    expect(exRes.success, isTrue);
+    expect(exRes.transaction, isNotNull);
+    expect(store.balancesCentimes['USD'], startUsd + 30000);
+    expect(store.balancesCentimes['EUR'], startEur + 8500);
 
-    // Card freeze & limit update
+    // Card freeze & limit update ($7,500.00 = 750000 centimes)
     final card = store.cards.first;
     expect(card.isFrozen, isFalse);
     await store.toggleFreezeCard(card.id);
     expect(store.cards.first.isFrozen, isTrue);
-    await store.updateCardLimit(card.id, 7500);
-    expect(store.cards.first.monthlyLimit, 7500);
+    await store.updateCardLimit(card.id, 750000);
+    expect(store.cards.first.monthlyLimitCentimes, 750000);
   });
 
   testWidgets('Full app renders English & Arabic RTL tabs cleanly at 375x812',
@@ -95,14 +101,18 @@ void main() {
     await tester.tap(find.text('تجربة'));
     await tester.pumpAndSettle();
 
-    // Home renders in Arabic RTL
+    // Home renders in Arabic RTL with Finease card mark (never Visa)
     expect(find.text('الرصيد'), findsOneWidget);
     expect(find.text('بطاقاتي'), findsOneWidget);
+    expect(find.text('Finease'), findsAtLeastNWidgets(1));
 
     // Switch through Cards, Insights, Profile tabs in Arabic RTL
     await tester.tap(find.text('البطاقات'));
     await tester.pumpAndSettle();
     expect(find.text('بطاقة افتراضية'), findsOneWidget);
+    expect(find.text('Finease'), findsAtLeastNWidgets(1));
+    // Never leak default PIN in UI text
+    expect(find.textContaining('1234'), findsNothing);
 
     await tester.tap(find.text('التحليلات'));
     await tester.pumpAndSettle();
@@ -120,7 +130,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final store = AppStore();
+    final store = AppStore(secrets: InMemorySecretStorage());
+    addTearDown(store.dispose);
     await store.init();
     await store.loginAsDemo();
 

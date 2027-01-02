@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -5,103 +6,109 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/money/money.dart';
+import '../core/security/password_hasher.dart';
+import '../features/wallet/transaction_filter.dart';
+import '../services/algeria_bills_service.dart';
+import '../services/biometric_auth_service.dart';
+import '../services/deposit_service.dart';
+import '../services/kyc_service.dart';
+import '../services/media_picker_service.dart';
+import '../services/otp_service.dart';
+import '../services/p2p_directory_service.dart';
+import '../services/phone_topup_service.dart';
+import '../services/secret_storage.dart';
+import '../services/wallet_ledger_service.dart';
 import 'models.dart';
+import 'state_migration.dart';
 
-class ScheduledDeposit {
-  final String id;
-  final double amount;
-  final String currency;
-  final String frequency; // 'Weekly' | 'Bi-weekly' | 'Monthly'
-  final int dayOfMonth;
-  final String goalName;
-  final bool active;
+export '../features/wallet/transaction_filter.dart'
+    show TransactionFilter, TxDateRangeFilter, TxDirectionFilter;
+export '../services/algeria_bills_service.dart'
+    show
+        AlgeriaBillsService,
+        CcpAccountInfo,
+        MockAlgeriaBillsService,
+        TelecomServiceType,
+        TelecomSubscriberInfo;
+export '../services/deposit_service.dart' show DepositService, MockDepositService;
+export '../services/phone_topup_service.dart'
+    show MobileOperator, MobileOperatorX, MockPhoneTopUpService, PhoneTopUpService;
+export 'models.dart'
+    show
+        AppNotification,
+        DepositMethod,
+        DepositRequest,
+        DepositStatus,
+        KycDocumentType,
+        KycStatus,
+        KycSubmission,
+        PinVerifyResult,
+        ScheduledDeposit;
+export '../services/media_picker_service.dart'
+    show MediaPickerService, MediaSource, PickedMedia;
+export '../services/otp_service.dart' show OtpChallenge, OtpService, OtpVerifyResult;
+export '../services/p2p_directory_service.dart'
+    show FineaseQrPayload, P2pDirectoryService, RecipientLookupResult;
 
-  const ScheduledDeposit({
-    required this.id,
-    required this.amount,
-    required this.currency,
-    required this.frequency,
-    required this.dayOfMonth,
-    required this.goalName,
-    this.active = true,
-  });
-
-  ScheduledDeposit copyWith({bool? active, double? amount, String? frequency}) =>
-      ScheduledDeposit(
-        id: id,
-        amount: amount ?? this.amount,
-        currency: currency,
-        frequency: frequency ?? this.frequency,
-        dayOfMonth: dayOfMonth,
-        goalName: goalName,
-        active: active ?? this.active,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'amount': amount,
-        'currency': currency,
-        'frequency': frequency,
-        'dayOfMonth': dayOfMonth,
-        'goalName': goalName,
-        'active': active,
-      };
-
-  factory ScheduledDeposit.fromJson(Map<String, dynamic> j) => ScheduledDeposit(
-        id: j['id'],
-        amount: (j['amount'] as num).toDouble(),
-        currency: j['currency'],
-        frequency: j['frequency'],
-        dayOfMonth: j['dayOfMonth'] ?? 1,
-        goalName: j['goalName'] ?? 'Savings',
-        active: j['active'] ?? true,
-      );
-}
-
-class AppNotification {
-  final String id;
-  final String title;
-  final String body;
-  final DateTime date;
-  final bool read;
-
-  const AppNotification({
-    required this.id,
-    required this.title,
-    required this.body,
-    required this.date,
-    this.read = false,
-  });
-
-  AppNotification copyWith({bool? read}) => AppNotification(
-        id: id,
-        title: title,
-        body: body,
-        date: date,
-        read: read ?? this.read,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'body': body,
-        'date': date.toIso8601String(),
-        'read': read,
-      };
-
-  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
-        id: j['id'],
-        title: j['title'],
-        body: j['body'],
-        date: DateTime.parse(j['date']),
-        read: j['read'] ?? false,
-      );
-}
-
-/// Central local-first store for the FinEase MVP, backed by SharedPreferences.
+/// Central state store for FinEase.
+///
+/// - Stores all money in integer minor units (centimes).
+/// - Isolates balances, transactions, cards, contacts, scheduled deposits, KYC
+///   submissions, deposits, and notifications per user (`_vaultsByUserId[user.id]`).
+/// - Delegates balance-changing operations to [WalletLedgerService] (backed by
+///   [MockWalletLedgerService] in Demo mode; swappable for a real backend).
+/// - Stores password & 6-digit PIN PBKDF2 hashes only in [SecretStorage], never in
+///   plaintext SharedPreferences, and never stores full card numbers or CVV.
 class AppStore extends ChangeNotifier {
-  static const _kStorageKey = 'finease_mvp_state_v1';
   static const _uuid = Uuid();
+  static const _demoUserId = 'usr_demo_john';
+
+  static const int pinLength = 6;
+  static const int maxPinAttempts = 3;
+  static const Duration pinLockDuration = Duration(minutes: 5);
+  static const int defaultAutoLogoutMinutes = 5;
+
+  final WalletLedgerService _ledger;
+  final SecretStorage _secrets;
+  final OtpService _otpService;
+  final BiometricAuthService _biometrics;
+  final KycService _kycService;
+  final P2pDirectoryService _directory;
+  final AlgeriaBillsService _billsService;
+  final PhoneTopUpService _phoneTopUpService;
+  final DepositService _depositService;
+  final MediaPickerService mediaPicker;
+  final DateTime Function() _now;
+
+  AppStore({
+    WalletLedgerService? ledger,
+    SecretStorage? secrets,
+    OtpService? otpService,
+    BiometricAuthService? biometrics,
+    KycService? kycService,
+    P2pDirectoryService? directory,
+    AlgeriaBillsService? billsService,
+    PhoneTopUpService? phoneTopUpService,
+    DepositService? depositService,
+    MediaPickerService? mediaPicker,
+    DateTime Function()? now,
+  })  : _ledger = ledger ?? MockWalletLedgerService(),
+        _secrets = secrets ?? SecureSecretStorage(),
+        _otpService = otpService ?? MockOtpService(now: now),
+        _biometrics = biometrics ?? const MockBiometricAuthService(),
+        _kycService = kycService ?? MockKycService(now: now),
+        _directory = directory ?? const MockP2pDirectoryService(),
+        _billsService = billsService ?? const MockAlgeriaBillsService(),
+        _phoneTopUpService = phoneTopUpService ?? const MockPhoneTopUpService(),
+        _depositService = depositService ?? MockDepositService(now: now),
+        mediaPicker = mediaPicker ?? ImagePickerMediaService(),
+        _now = now ?? DateTime.now;
+
+  bool get isDemoLedger => _ledger.isDemo;
+  bool get isDemoOtp => _otpService.isDemo;
+  bool get isDemoBiometrics => _biometrics.isDemo;
+  bool get isDemoKyc => _kycService.isDemo;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -113,43 +120,62 @@ class AppStore extends ChangeNotifier {
 
   UserProfile? user;
   final List<UserProfile> registeredUsers = [];
-
-  String selectedCurrency = 'USD';
-  Map<String, double> balances = {
-    'USD': 2450.00,
-    'EUR': 640.50,
-    'DZD': 45000.00,
-    'GBP': 310.00,
-    'JPY': 0,
-    'CHF': 0,
-    'CAD': 0,
-  };
-
-  List<AppTransaction> transactions = [];
-  List<PaymentCard> cards = [];
-  List<Contact> contacts = [];
-  List<ScheduledDeposit> scheduledDeposits = [];
-  List<AppNotification> notifications = [];
+  final Map<String, UserVault> _vaultsByUserId = {};
 
   bool notificationsEnabled = true;
   bool biometricsEnabled = false;
+  bool balanceHidden = false;
+  int autoLogoutMinutes = defaultAutoLogoutMinutes; // 0 = disabled
+  bool sessionTimedOut = false;
+
+  DateTime? _lastActivityAt;
+  Timer? _inactivityTimer;
 
   // Draft registration state while walking through sign-up wizard
   String draftEmail = '';
   String draftAccountType = 'personal';
-  String draftCountry = 'United States';
+  String draftCountry = 'Algeria';
   String draftPhone = '';
   String draftPassword = '';
   String draftFirstName = '';
   String draftLastName = '';
   String draftDob = '';
   String draftAddress = '';
-  String draftPasscode = '1234';
+  String draftPasscode = '';
 
-  double get currentBalance => balances[selectedCurrency] ?? 0.0;
+  UserVault? get _activeVault {
+    final u = user;
+    if (!isAuthenticated || u == null) return null;
+    return _vaultsByUserId.putIfAbsent(u.id, () => UserVault());
+  }
+
+  String get selectedCurrency => _activeVault?.selectedCurrency ?? 'USD';
+
+  Map<String, int> get balancesCentimes =>
+      Map.unmodifiable(_activeVault?.balancesCentimes ?? const {});
+
+  int get currentBalanceCentimes =>
+      _activeVault?.balancesCentimes[selectedCurrency] ?? 0;
+
   Currency get currencyObj => Currency.byCode(selectedCurrency);
 
-  int get unreadNotificationCount => notifications.where((n) => !n.read).length;
+  List<AppTransaction> get transactions =>
+      List.unmodifiable(_activeVault?.transactions ?? const []);
+
+  List<PaymentCard> get cards =>
+      List.unmodifiable(_activeVault?.cards ?? const []);
+
+  List<Contact> get contacts =>
+      List.unmodifiable(_activeVault?.contacts ?? const []);
+
+  List<ScheduledDeposit> get scheduledDeposits =>
+      List.unmodifiable(_activeVault?.scheduledDeposits ?? const []);
+
+  List<AppNotification> get notifications =>
+      List.unmodifiable(_activeVault?.notifications ?? const []);
+
+  int get unreadNotificationCount =>
+      notifications.where((n) => !n.read).length;
 
   List<AppTransaction> get currentCurrencyTransactions =>
       transactions.where((t) => t.currency == selectedCurrency).toList()
@@ -160,294 +186,338 @@ class AppStore extends ChangeNotifier {
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kStorageKey);
-    if (raw != null && raw.isNotEmpty) {
+    final rawV2 = prefs.getString(StateMigration.v2StorageKey);
+    if (rawV2 != null && rawV2.isNotEmpty) {
       try {
-        _loadFromJson(jsonDecode(raw) as Map<String, dynamic>);
+        _loadFromV2Json(jsonDecode(rawV2) as Map<String, dynamic>);
       } catch (_) {
-        _seedDemoData();
+        await _seedDemoData();
       }
     } else {
-      _seedDemoData();
+      final rawV1 = prefs.getString(StateMigration.v1StorageKey);
+      if (rawV1 != null && rawV1.isNotEmpty) {
+        try {
+          final v1Map = jsonDecode(rawV1) as Map<String, dynamic>;
+          final v2Map = await StateMigration.migrateV1ToV2(
+            v1: v1Map,
+            secrets: _secrets,
+          );
+          _loadFromV2Json(v2Map);
+          await _persist();
+          // Delete legacy v1 key so no plaintext secrets/PAN/CVV remain on disk
+          await prefs.remove(StateMigration.v1StorageKey);
+        } catch (_) {
+          await _seedDemoData();
+        }
+      } else {
+        await _seedDemoData();
+      }
     }
     _initialized = true;
     notifyListeners();
   }
 
-  void _seedDemoData() {
-    final demoUser = UserProfile(
+  Future<void> _seedDemoData() async {
+    const demoUser = UserProfile(
+      id: _demoUserId,
       email: 'john.doe@finease.com',
-      passwordHash: UserProfile.hash('Password123!'),
       firstName: 'John',
       lastName: 'Doe',
-      phone: '+1 (555) 234-5678',
-      country: 'United States',
+      phone: '+213 555 23 45 67',
+      country: 'Algeria',
       dateOfBirth: '1994-05-14',
       address: '420 Market Street, Apt 12B',
-      city: 'San Francisco',
-      postalCode: '94105',
+      city: 'Algiers',
+      postalCode: '16000',
       accountType: 'personal',
       accountNumber: '167894264852',
-      passcode: '1234',
       identityVerified: true,
+      requiresPinReset: false,
     );
+
+    await _secrets.write(
+      StateMigration.passwordSecretKey(demoUser.id),
+      PasswordHasher.hash('Password123!'),
+    );
+    await _secrets.write(
+      StateMigration.pinSecretKey(demoUser.id),
+      PasswordHasher.hash('123456'),
+    );
+
     registeredUsers
       ..clear()
       ..add(demoUser);
     user = demoUser;
-    selectedCurrency = 'USD';
-    balances = {
-      'USD': 2450.00,
-      'EUR': 640.50,
-      'DZD': 45000.00,
-      'GBP': 310.00,
-      'JPY': 18500.00,
-      'CHF': 0.0,
-      'CAD': 0.0,
-    };
 
     final now = DateTime.now();
-    contacts = [
-      const Contact(
-        id: 'c1',
-        name: 'Kristin Watson',
-        accountNumber: '851593578426',
-        bank: 'FinEase Bank',
-      ),
-      const Contact(
-        id: 'c2',
-        name: 'Darrell Steward',
-        accountNumber: '492018374651',
-        bank: 'Chase Bank',
-      ),
-      const Contact(
-        id: 'c3',
-        name: 'Savannah Nguyen',
-        accountNumber: '738291046528',
-        bank: 'FinEase Bank',
-      ),
-      const Contact(
-        id: 'c4',
-        name: 'Devon Lane',
-        accountNumber: '619482735109',
-        bank: 'Revolut EU',
-      ),
-      const Contact(
-        id: 'c5',
-        name: 'Eleanor Pena',
-        accountNumber: '309481726450',
-        bank: 'Monzo UK',
-      ),
-    ];
+    final demoVault = UserVault(
+      selectedCurrency: 'USD',
+      balancesCentimes: {
+        'USD': 245000, // $2,450.00
+        'EUR': 64050, // €640.50
+        'DZD': 4500000, // 45,000.00 DZD
+        'GBP': 31000, // £310.00
+        'JPY': 1850000, // ¥18,500.00
+        'CHF': 0,
+        'CAD': 0,
+      },
+      contacts: [
+        const Contact(
+          id: 'c1',
+          name: 'Kristin Watson',
+          accountNumber: '851593578426',
+          bank: 'Finease Demo',
+        ),
+        const Contact(
+          id: 'c2',
+          name: 'Darrell Steward',
+          accountNumber: '492018374651',
+          bank: 'Finease Demo',
+        ),
+        const Contact(
+          id: 'c3',
+          name: 'Savannah Nguyen',
+          accountNumber: '738291046528',
+          bank: 'Finease Demo',
+        ),
+        const Contact(
+          id: 'c4',
+          name: 'Devon Lane',
+          accountNumber: '619482735109',
+          bank: 'Finease Demo',
+        ),
+        const Contact(
+          id: 'c5',
+          name: 'Eleanor Pena',
+          accountNumber: '309481726450',
+          bank: 'Finease Demo',
+        ),
+      ],
+      cards: [
+        const PaymentCard(
+          id: 'card_virtual_1',
+          kind: CardKind.virtual,
+          holder: 'John Doe',
+          token: 'tok_fin_demo_3971',
+          last4: '3971',
+          expiry: '05/27',
+          status: CardStatus.active,
+          monthlyLimitCentimes: 500000, // $5,000.00
+          spentThisMonthCentimes: 124850, // $1,248.50
+          onlinePayments: true,
+          contactless: true,
+          atmWithdrawals: false,
+        ),
+      ],
+      transactions: [
+        AppTransaction(
+          id: 'tx_1',
+          type: TxType.topUp,
+          category: TxCategory.topUps,
+          title: 'Card Top Up',
+          subtitle: 'Demo Card •••• 4242',
+          amountCentimes: 150000,
+          currency: 'USD',
+          date: now.subtract(const Duration(hours: 3)),
+        ),
+        AppTransaction(
+          id: 'tx_2',
+          type: TxType.transferOut,
+          category: TxCategory.transfers,
+          title: 'Kristin Watson',
+          subtitle: 'Standard transfer',
+          amountCentimes: -12000,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 1, hours: 2)),
+          note: 'Dinner split',
+        ),
+        AppTransaction(
+          id: 'tx_3',
+          type: TxType.cardPayment,
+          category: TxCategory.food,
+          title: 'Blue Bottle Coffee',
+          subtitle: 'Virtual Card ••3971',
+          amountCentimes: -1475,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 2)),
+        ),
+        AppTransaction(
+          id: 'tx_4',
+          type: TxType.cardPayment,
+          category: TxCategory.shopping,
+          title: 'Tech Store',
+          subtitle: 'Virtual Card ••3971',
+          amountCentimes: -24900,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 4)),
+        ),
+        AppTransaction(
+          id: 'tx_5',
+          type: TxType.cardPayment,
+          category: TxCategory.transport,
+          title: 'Yassir Trip',
+          subtitle: 'Virtual Card ••3971',
+          amountCentimes: -3240,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 5)),
+        ),
+        AppTransaction(
+          id: 'tx_6',
+          type: TxType.cardPayment,
+          category: TxCategory.bills,
+          title: 'Music Subscription',
+          subtitle: 'Recurring subscription',
+          amountCentimes: -1699,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 7)),
+        ),
+        AppTransaction(
+          id: 'tx_7',
+          type: TxType.transferIn,
+          category: TxCategory.transfers,
+          title: 'Darrell Steward',
+          subtitle: 'Incoming transfer',
+          amountCentimes: 42000,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 9)),
+          note: 'Freelance UI audit',
+        ),
+        AppTransaction(
+          id: 'tx_8',
+          type: TxType.exchange,
+          category: TxCategory.exchange,
+          title: 'USD → EUR',
+          subtitle: 'Currency exchange',
+          amountCentimes: -20000,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 11)),
+        ),
+        AppTransaction(
+          id: 'tx_9',
+          type: TxType.exchange,
+          category: TxCategory.exchange,
+          title: 'USD → EUR',
+          subtitle: 'Currency exchange',
+          amountCentimes: 17000,
+          currency: 'EUR',
+          date: now.subtract(const Duration(days: 11)),
+        ),
+        AppTransaction(
+          id: 'tx_10',
+          type: TxType.cardPayment,
+          category: TxCategory.food,
+          title: 'Supermarket',
+          subtitle: 'Virtual Card ••3971',
+          amountCentimes: -8630,
+          currency: 'USD',
+          date: now.subtract(const Duration(days: 14)),
+        ),
+      ],
+      scheduledDeposits: [],
+      notifications: [
+        AppNotification(
+          id: 'n1',
+          title: 'Virtual card ready',
+          body: 'Your Finease virtual card ending in 3971 is active and ready to use.',
+          date: now.subtract(const Duration(hours: 2)),
+        ),
+        AppNotification(
+          id: 'n2',
+          title: 'Top up completed',
+          body: '+\$1,500.00 has been added to your US Dollar account.',
+          date: now.subtract(const Duration(hours: 3)),
+        ),
+        AppNotification(
+          id: 'n3',
+          title: 'Invite friends & earn \$5',
+          body: 'Share your referral link and win \$5 for each friend who joins FinEase.',
+          date: now.subtract(const Duration(days: 1)),
+          read: true,
+        ),
+      ],
+    );
 
-    cards = [
-      const PaymentCard(
-        id: 'card_virtual_1',
-        kind: CardKind.virtual,
-        holder: 'John Doe',
-        number: '1234954624863971',
-        expiry: '05/27',
-        cvv: '482',
-        status: CardStatus.active,
-        monthlyLimit: 5000,
-        spentThisMonth: 1248.50,
-        onlinePayments: true,
-        contactless: true,
-        atmWithdrawals: false,
-      ),
-    ];
-
-    transactions = [
-      AppTransaction(
-        id: 'tx_1',
-        type: TxType.topUp,
-        category: TxCategory.topUps,
-        title: 'Card Top Up',
-        subtitle: 'Visa •••• 4242',
-        amount: 1500.00,
-        currency: 'USD',
-        date: now.subtract(const Duration(hours: 3)),
-      ),
-      AppTransaction(
-        id: 'tx_2',
-        type: TxType.transferOut,
-        category: TxCategory.transfers,
-        title: 'Kristin Watson',
-        subtitle: 'Standard transfer',
-        amount: -120.00,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 1, hours: 2)),
-        note: 'Dinner split',
-      ),
-      AppTransaction(
-        id: 'tx_3',
-        type: TxType.cardPayment,
-        category: TxCategory.food,
-        title: 'Blue Bottle Coffee',
-        subtitle: 'Virtual Card ••3971',
-        amount: -14.75,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 2)),
-      ),
-      AppTransaction(
-        id: 'tx_4',
-        type: TxType.cardPayment,
-        category: TxCategory.shopping,
-        title: 'Apple Store',
-        subtitle: 'Virtual Card ••3971',
-        amount: -249.00,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 4)),
-      ),
-      AppTransaction(
-        id: 'tx_5',
-        type: TxType.cardPayment,
-        category: TxCategory.transport,
-        title: 'Uber Trip',
-        subtitle: 'Virtual Card ••3971',
-        amount: -32.40,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 5)),
-      ),
-      AppTransaction(
-        id: 'tx_6',
-        type: TxType.cardPayment,
-        category: TxCategory.bills,
-        title: 'Spotify Family',
-        subtitle: 'Recurring subscription',
-        amount: -16.99,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 7)),
-      ),
-      AppTransaction(
-        id: 'tx_7',
-        type: TxType.transferIn,
-        category: TxCategory.transfers,
-        title: 'Darrell Steward',
-        subtitle: 'Incoming transfer',
-        amount: 420.00,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 9)),
-        note: 'Freelance UI audit',
-      ),
-      AppTransaction(
-        id: 'tx_8',
-        type: TxType.exchange,
-        category: TxCategory.exchange,
-        title: 'USD → EUR',
-        subtitle: 'Currency exchange',
-        amount: -200.00,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 11)),
-      ),
-      AppTransaction(
-        id: 'tx_9',
-        type: TxType.exchange,
-        category: TxCategory.exchange,
-        title: 'USD → EUR',
-        subtitle: 'Currency exchange',
-        amount: 170.00,
-        currency: 'EUR',
-        date: now.subtract(const Duration(days: 11)),
-      ),
-      AppTransaction(
-        id: 'tx_10',
-        type: TxType.cardPayment,
-        category: TxCategory.food,
-        title: 'Whole Foods Market',
-        subtitle: 'Virtual Card ••3971',
-        amount: -86.30,
-        currency: 'USD',
-        date: now.subtract(const Duration(days: 14)),
-      ),
-    ];
-
-    scheduledDeposits = [];
-
-    notifications = [
-      AppNotification(
-        id: 'n1',
-        title: 'Virtual card ready',
-        body: 'Your FinEase Visa virtual card ending in 3971 is active and ready to use.',
-        date: now.subtract(const Duration(hours: 2)),
-      ),
-      AppNotification(
-        id: 'n2',
-        title: 'Top up completed',
-        body: '+\$1,500.00 has been added to your US Dollar account.',
-        date: now.subtract(const Duration(hours: 3)),
-      ),
-      AppNotification(
-        id: 'n3',
-        title: 'Invite friends & earn \$5',
-        body: 'Share your referral link and win \$5 for each friend who joins FinEase.',
-        date: now.subtract(const Duration(days: 1)),
-        read: true,
-      ),
-    ];
+    _vaultsByUserId
+      ..clear()
+      ..[demoUser.id] = demoVault;
   }
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
     final data = {
+      'schemaVersion': StateMigration.currentSchemaVersion,
       'hasSeenOnboarding': hasSeenOnboarding,
       'isAuthenticated': isAuthenticated,
       'localeCode': localeCode,
-      'selectedCurrency': selectedCurrency,
-      'user': user?.toJson(),
+      'activeUserId': user?.id,
       'registeredUsers': registeredUsers.map((u) => u.toJson()).toList(),
-      'balances': balances,
-      'transactions': transactions.map((t) => t.toJson()).toList(),
-      'cards': cards.map((c) => c.toJson()).toList(),
-      'contacts': contacts.map((c) => c.toJson()).toList(),
-      'scheduledDeposits': scheduledDeposits.map((d) => d.toJson()).toList(),
-      'notifications': notifications.map((n) => n.toJson()).toList(),
+      'vaultsByUserId': _vaultsByUserId.map((k, v) => MapEntry(k, v.toJson())),
       'notificationsEnabled': notificationsEnabled,
       'biometricsEnabled': biometricsEnabled,
+      'balanceHidden': balanceHidden,
+      'autoLogoutMinutes': autoLogoutMinutes,
     };
-    await prefs.setString(_kStorageKey, jsonEncode(data));
+    await prefs.setString(StateMigration.v2StorageKey, jsonEncode(data));
   }
 
-  void _loadFromJson(Map<String, dynamic> j) {
-    hasSeenOnboarding = j['hasSeenOnboarding'] ?? false;
-    isAuthenticated = j['isAuthenticated'] ?? false;
-    localeCode = j['localeCode'] ?? 'en';
-    selectedCurrency = j['selectedCurrency'] ?? 'USD';
-    if (j['user'] != null) {
-      user = UserProfile.fromJson(j['user'] as Map<String, dynamic>);
-    }
+  void _loadFromV2Json(Map<String, dynamic> j) {
+    hasSeenOnboarding = (j['hasSeenOnboarding'] as bool?) ?? false;
+    isAuthenticated = (j['isAuthenticated'] as bool?) ?? false;
+    localeCode = (j['localeCode'] as String?) ?? 'en';
+
     registeredUsers
       ..clear()
-      ..addAll((j['registeredUsers'] as List? ?? [])
-          .map((e) => UserProfile.fromJson(e as Map<String, dynamic>)));
-    if (j['balances'] != null) {
-      balances = (j['balances'] as Map<String, dynamic>)
-          .map((k, v) => MapEntry(k, (v as num).toDouble()));
+      ..addAll(
+        (j['registeredUsers'] as List? ?? [])
+            .map((e) => UserProfile.fromJson(e as Map<String, dynamic>)),
+      );
+
+    _vaultsByUserId.clear();
+    final rawVaults = j['vaultsByUserId'] as Map<String, dynamic>? ?? {};
+    for (final entry in rawVaults.entries) {
+      _vaultsByUserId[entry.key] =
+          UserVault.fromJson(entry.value as Map<String, dynamic>);
     }
-    transactions = (j['transactions'] as List? ?? [])
-        .map((e) => AppTransaction.fromJson(e as Map<String, dynamic>))
-        .toList();
-    cards = (j['cards'] as List? ?? [])
-        .map((e) => PaymentCard.fromJson(e as Map<String, dynamic>))
-        .toList();
-    contacts = (j['contacts'] as List? ?? [])
-        .map((e) => Contact.fromJson(e as Map<String, dynamic>))
-        .toList();
-    scheduledDeposits = (j['scheduledDeposits'] as List? ?? [])
-        .map((e) => ScheduledDeposit.fromJson(e as Map<String, dynamic>))
-        .toList();
-    notifications = (j['notifications'] as List? ?? [])
-        .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
-        .toList();
-    notificationsEnabled = j['notificationsEnabled'] ?? true;
-    biometricsEnabled = j['biometricsEnabled'] ?? false;
+
+    final activeUserId = j['activeUserId'] as String?;
+    if (activeUserId != null) {
+      user = registeredUsers.where((u) => u.id == activeUserId).firstOrNull;
+    } else {
+      user = null;
+    }
+    if (user == null) {
+      isAuthenticated = false;
+    }
+
+    notificationsEnabled = (j['notificationsEnabled'] as bool?) ?? true;
+    biometricsEnabled = (j['biometricsEnabled'] as bool?) ?? false;
+    balanceHidden = (j['balanceHidden'] as bool?) ?? false;
+    autoLogoutMinutes =
+        (j['autoLogoutMinutes'] as num?)?.toInt() ?? defaultAutoLogoutMinutes;
+    if (isAuthenticated) {
+      recordUserActivity();
+    }
   }
 
   // ---- Navigation & session ----
 
+  Future<void> toggleBalanceHidden() => setBalanceHidden(!balanceHidden);
+
+  Future<void> setBalanceHidden(bool hidden) async {
+    if (balanceHidden == hidden) return;
+    balanceHidden = hidden;
+    await _persist();
+    notifyListeners();
+  }
+
+  /// Filters the active user's transactions using [filter] and the store clock.
+  List<AppTransaction> filterTransactions(TransactionFilter filter) =>
+      filter.apply(transactions, now: _now());
+
   void setTab(int index) {
     if (currentTab == index) return;
     currentTab = index;
+    recordUserActivity();
     notifyListeners();
   }
 
@@ -466,296 +536,975 @@ class AppStore extends ChangeNotifier {
 
   Future<String?> login(String email, String password) async {
     final normalized = email.trim().toLowerCase();
-    final hash = UserProfile.hash(password);
-    final match = registeredUsers.where(
-      (u) => u.email.toLowerCase() == normalized && u.passwordHash == hash,
-    );
-    if (match.isEmpty) {
-      return 'Invalid email or password. Try john.doe@finease.com / Password123!';
+    final candidate = registeredUsers
+        .where((u) => u.email.toLowerCase() == normalized)
+        .firstOrNull;
+    if (candidate == null) {
+      return 'Invalid email or password.';
     }
-    user = match.first;
+
+    final storedHash =
+        await _secrets.read(StateMigration.passwordSecretKey(candidate.id));
+    if (storedHash == null || !PasswordHasher.verify(password, storedHash)) {
+      return 'Invalid email or password.';
+    }
+
+    user = candidate;
+    _vaultsByUserId.putIfAbsent(candidate.id, () => UserVault());
     isAuthenticated = true;
     hasSeenOnboarding = true;
+    sessionTimedOut = false;
     currentTab = 0;
+    recordUserActivity();
+    await _persist();
+    notifyListeners();
+    return null;
+  }
+
+  /// Sends a mock SMS OTP (behind [OtpService]) to a registered user's phone.
+  ///
+  /// Returns `null` if no registered user matches [rawPhone].
+  Future<OtpChallenge?> requestPhoneLoginOtp(String rawPhone) async {
+    if (!OtpService.isValidPhone(rawPhone)) return null;
+    final normalized = OtpService.normalizePhone(rawPhone);
+    final candidate = registeredUsers
+        .where((u) => OtpService.normalizePhone(u.phone) == normalized)
+        .firstOrNull;
+    if (candidate == null) return null;
+    return _otpService.sendOtp(normalized);
+  }
+
+  /// Completes phone + OTP login after verifying [code] against [challengeId].
+  ///
+  /// Returns `null` on success, or an error code (`'otp_invalid'`, `'otp_expired'`,
+  /// `'otp_too_many'`, `'phone_not_found'`).
+  Future<String?> verifyPhoneLoginOtp({
+    required String rawPhone,
+    required String challengeId,
+    required String code,
+  }) async {
+    final normalized = OtpService.normalizePhone(rawPhone);
+    final candidate = registeredUsers
+        .where((u) => OtpService.normalizePhone(u.phone) == normalized)
+        .firstOrNull;
+    if (candidate == null) {
+      return 'phone_not_found';
+    }
+
+    final verify = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: code,
+    );
+    if (!verify.success) {
+      switch (verify.errorCode) {
+        case 'expired':
+          return 'otp_expired';
+        case 'too_many_attempts':
+          return 'otp_too_many';
+        default:
+          return 'otp_invalid';
+      }
+    }
+
+    user = candidate;
+    _vaultsByUserId.putIfAbsent(candidate.id, () => UserVault());
+    isAuthenticated = true;
+    hasSeenOnboarding = true;
+    sessionTimedOut = false;
+    currentTab = 0;
+    recordUserActivity();
     await _persist();
     notifyListeners();
     return null;
   }
 
   Future<void> loginAsDemo() async {
-    if (registeredUsers.isEmpty) _seedDemoData();
-    user = registeredUsers.first;
+    if (!registeredUsers.any((u) => u.id == _demoUserId)) {
+      await _seedDemoData();
+    }
+    user = registeredUsers.firstWhere((u) => u.id == _demoUserId);
     isAuthenticated = true;
     hasSeenOnboarding = true;
+    sessionTimedOut = false;
     currentTab = 0;
+    recordUserActivity();
     await _persist();
     notifyListeners();
   }
 
-  /// Finalize registration from draft fields and create a fresh wallet + virtual card.
+  /// Finalize registration from draft fields and create an isolated per-user vault
+  /// and tokenized virtual card (never storing full PAN or CVV).
   Future<void> completeRegistration({bool startWithStarterFunds = true}) async {
-    final rng = Random();
+    final rng = Random.secure();
     final accNum = List.generate(12, (_) => rng.nextInt(10)).join();
-    final cardNum = '4532${List.generate(12, (_) => rng.nextInt(10)).join()}';
-    final cvv = '${100 + rng.nextInt(899)}';
+    final last4 = List.generate(4, (_) => rng.nextInt(10)).join();
+    final userId = 'usr_${_uuid.v4()}';
+    final hasValidPin = RegExp(r'^\d{6}$').hasMatch(draftPasscode);
 
     final newUser = UserProfile(
+      id: userId,
       email: draftEmail.trim().isEmpty ? 'user@finease.com' : draftEmail.trim(),
-      passwordHash: UserProfile.hash(draftPassword.isEmpty ? 'Password123!' : draftPassword),
-      firstName: draftFirstName.trim().isEmpty ? 'John' : draftFirstName.trim(),
-      lastName: draftLastName.trim().isEmpty ? 'Doe' : draftLastName.trim(),
-      phone: draftPhone.trim().isEmpty ? '+1 (555) 010-2030' : draftPhone.trim(),
+      firstName: draftFirstName.trim().isEmpty ? 'User' : draftFirstName.trim(),
+      lastName: draftLastName.trim().isEmpty ? 'Demo' : draftLastName.trim(),
+      phone: draftPhone.trim().isEmpty ? '+213 550 00 00 00' : draftPhone.trim(),
       country: draftCountry,
       dateOfBirth: draftDob.isEmpty ? '1996-03-18' : draftDob,
-      address: draftAddress.isEmpty ? '100 Pine Street' : draftAddress,
+      address: draftAddress.isEmpty ? 'Algiers, Algeria' : draftAddress,
       accountType: draftAccountType,
       accountNumber: accNum,
-      passcode: draftPasscode,
-      identityVerified: true,
+      identityVerified: false, // Must complete KYC
+      requiresPinReset: !hasValidPin,
     );
+
+    final pwd = draftPassword.isEmpty ? 'Password123!' : draftPassword;
+    await _secrets.write(
+      StateMigration.passwordSecretKey(userId),
+      PasswordHasher.hash(pwd),
+    );
+    if (hasValidPin) {
+      await _secrets.write(
+        StateMigration.pinSecretKey(userId),
+        PasswordHasher.hash(draftPasscode),
+      );
+    }
 
     registeredUsers.removeWhere(
       (u) => u.email.toLowerCase() == newUser.email.toLowerCase(),
     );
     registeredUsers.add(newUser);
-    user = newUser;
-    isAuthenticated = true;
-    hasSeenOnboarding = true;
-    currentTab = 0;
 
-    if (!startWithStarterFunds) {
-      balances = {for (final c in Currency.all) c.code: 0.0};
-      transactions = [];
-    } else {
-      balances = {
-        'USD': 250.00,
-        'EUR': 0.0,
-        'GBP': 0.0,
-        'JPY': 0.0,
-        'CHF': 0.0,
-        'CAD': 0.0,
-      };
-      transactions = [
+    final initialBalances = {for (final c in Currency.all) c.code: 0};
+    final initialTxs = <AppTransaction>[];
+    if (startWithStarterFunds) {
+      initialBalances['USD'] = 25000; // $250.00 demo credit
+      initialTxs.add(
         AppTransaction(
           id: _uuid.v4(),
           type: TxType.topUp,
           category: TxCategory.topUps,
-          title: 'Welcome Bonus',
-          subtitle: 'FinEase Starter Credit',
-          amount: 250.00,
+          title: 'Welcome Bonus (Demo)',
+          subtitle: 'Finease Starter Credit',
+          amountCentimes: 25000,
           currency: 'USD',
           date: DateTime.now(),
-        ),
-      ];
-    }
-
-    cards = [
-      PaymentCard(
-        id: _uuid.v4(),
-        kind: CardKind.virtual,
-        holder: newUser.fullName,
-        number: cardNum,
-        expiry: '08/29',
-        cvv: cvv,
-        status: CardStatus.active,
-        monthlyLimit: 5000,
-      ),
-    ];
-
-    notifications.insert(
-      0,
-      AppNotification(
-        id: _uuid.v4(),
-        title: 'Welcome to FinEase, ${newUser.firstName}!',
-        body: 'Your account and virtual Visa card are ready to use.',
-        date: DateTime.now(),
-      ),
-    );
-
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> logout() async {
-    isAuthenticated = false;
-    currentTab = 0;
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> resetDemoData() async {
-    _seedDemoData();
-    hasSeenOnboarding = true;
-    isAuthenticated = true;
-    currentTab = 0;
-    await _persist();
-    notifyListeners();
-  }
-
-  // ---- Currency & Balance operations ----
-
-  Future<void> selectCurrency(String code) async {
-    selectedCurrency = code;
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<AppTransaction> topUp({
-    required double amount,
-    required String currency,
-    required String methodLabel,
-  }) async {
-    balances[currency] = (balances[currency] ?? 0) + amount;
-    final tx = AppTransaction(
-      id: _uuid.v4(),
-      type: TxType.topUp,
-      category: TxCategory.topUps,
-      title: 'Top up account',
-      subtitle: methodLabel,
-      amount: amount,
-      currency: currency,
-      date: DateTime.now(),
-    );
-    transactions.insert(0, tx);
-    notifications.insert(
-      0,
-      AppNotification(
-        id: _uuid.v4(),
-        title: 'Account topped up',
-        body: '+${Currency.byCode(currency).symbol}${amount.toStringAsFixed(2)} via $methodLabel',
-        date: DateTime.now(),
-      ),
-    );
-    await _persist();
-    notifyListeners();
-    return tx;
-  }
-
-  Future<AppTransaction?> sendTransfer({
-    required String recipientName,
-    required String recipientAccount,
-    required double amount,
-    required String currency,
-    String? note,
-    bool isOwnTransfer = false,
-  }) async {
-    final available = balances[currency] ?? 0;
-    if (amount <= 0 || amount > available) return null;
-
-    balances[currency] = available - amount;
-    final tx = AppTransaction(
-      id: _uuid.v4(),
-      type: TxType.transferOut,
-      category: TxCategory.transfers,
-      title: recipientName,
-      subtitle: isOwnTransfer ? 'Own transfer • $recipientAccount' : 'Standard transfer',
-      amount: -amount,
-      currency: currency,
-      date: DateTime.now(),
-      note: note,
-    );
-    transactions.insert(0, tx);
-
-    // Save recipient to contacts if new
-    if (!isOwnTransfer &&
-        !contacts.any((c) => c.accountNumber == recipientAccount)) {
-      contacts.insert(
-        0,
-        Contact(
-          id: _uuid.v4(),
-          name: recipientName,
-          accountNumber: recipientAccount,
-          bank: 'FinEase Bank',
         ),
       );
     }
 
-    notifications.insert(
-      0,
-      AppNotification(
-        id: _uuid.v4(),
-        title: 'Transfer sent',
-        body:
-            '${Currency.byCode(currency).symbol}${amount.toStringAsFixed(2)} sent to $recipientName',
-        date: DateTime.now(),
+    final newVault = UserVault(
+      selectedCurrency: 'USD',
+      balancesCentimes: initialBalances,
+      transactions: initialTxs,
+      cards: [
+        PaymentCard(
+          id: _uuid.v4(),
+          kind: CardKind.virtual,
+          holder: newUser.fullName,
+          token: 'tok_fin_${_uuid.v4()}',
+          last4: last4,
+          expiry: '08/29',
+          status: CardStatus.active,
+          monthlyLimitCentimes: 500000,
+        ),
+      ],
+      notifications: [
+        AppNotification(
+          id: _uuid.v4(),
+          title: 'Welcome to FinEase, ${newUser.firstName}!',
+          body: 'Your account and tokenized virtual card are ready to use.',
+          date: DateTime.now(),
+        ),
+      ],
+    );
+
+    _vaultsByUserId[userId] = newVault;
+    user = newUser;
+    isAuthenticated = true;
+    hasSeenOnboarding = true;
+    sessionTimedOut = false;
+    currentTab = 0;
+
+    // Clear sensitive draft secrets from memory
+    draftPassword = '';
+    draftPasscode = '';
+
+    recordUserActivity();
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> logout({bool timedOut = false}) async {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    _lastActivityAt = null;
+    isAuthenticated = false;
+    user = null;
+    currentTab = 0;
+    sessionTimedOut = timedOut;
+    await _persist();
+    notifyListeners();
+  }
+
+  void clearSessionTimedOut() {
+    if (!sessionTimedOut) return;
+    sessionTimedOut = false;
+    notifyListeners();
+  }
+
+  Future<void> resetDemoData() async {
+    await _seedDemoData();
+    hasSeenOnboarding = true;
+    isAuthenticated = true;
+    sessionTimedOut = false;
+    currentTab = 0;
+    recordUserActivity();
+    await _persist();
+    notifyListeners();
+  }
+
+  // ---- Auto-logout inactivity management ----
+
+  /// Records user interaction and resets the inactivity auto-logout timer.
+  void recordUserActivity() {
+    if (!isAuthenticated) return;
+    _lastActivityAt = _now();
+    _scheduleInactivityTimer();
+  }
+
+  void _scheduleInactivityTimer() {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    if (!isAuthenticated || autoLogoutMinutes <= 0) return;
+    _inactivityTimer = Timer(Duration(minutes: autoLogoutMinutes), () {
+      checkInactivityTimeout();
+    });
+  }
+
+  /// Checks whether the session has exceeded [autoLogoutMinutes] of inactivity
+  /// (e.g. after returning from background or when the timer fires).
+  Future<bool> checkInactivityTimeout() async {
+    if (!isAuthenticated || autoLogoutMinutes <= 0 || _lastActivityAt == null) {
+      return false;
+    }
+    final elapsed = _now().difference(_lastActivityAt!);
+    if (elapsed >= Duration(minutes: autoLogoutMinutes)) {
+      await logout(timedOut: true);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> setAutoLogoutMinutes(int minutes) async {
+    if (minutes < 0) return;
+    autoLogoutMinutes = minutes;
+    if (isAuthenticated) {
+      recordUserActivity();
+    }
+    await _persist();
+    notifyListeners();
+  }
+
+  // ---- 6-digit PIN management & 3-attempt lockout (PBKDF2 in SecretStorage) ----
+
+  bool get requiresPinReset => user?.requiresPinReset ?? false;
+
+  bool get isPinLocked {
+    final until = user?.pinLockedUntil;
+    if (until == null) return false;
+    return _now().isBefore(until);
+  }
+
+  Duration get pinLockRemaining {
+    final until = user?.pinLockedUntil;
+    if (until == null) return Duration.zero;
+    final diff = until.difference(_now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  void _replaceActiveUser(UserProfile updated) {
+    user = updated;
+    final idx = registeredUsers.indexWhere((x) => x.id == updated.id);
+    if (idx >= 0) registeredUsers[idx] = updated;
+  }
+
+  /// Verifies a 6-digit transaction PIN with 3-attempt lockout protection.
+  /// Never logs or exposes the PIN.
+  Future<PinVerifyResult> verifyPinDetailed(String pin) async {
+    var u = user;
+    if (u == null) {
+      return const PinVerifyResult(
+        success: false,
+        errorCode: 'unauthenticated',
+      );
+    }
+
+    // Check active lockout; auto-clear if lock window has elapsed
+    if (u.pinLockedUntil != null) {
+      if (_now().isBefore(u.pinLockedUntil!)) {
+        return PinVerifyResult(
+          success: false,
+          locked: true,
+          attemptsRemaining: 0,
+          lockRemaining: u.pinLockedUntil!.difference(_now()),
+          errorCode: 'locked',
+        );
+      }
+      u = u.copyWith(failedPinAttempts: 0, clearPinLock: true);
+      _replaceActiveUser(u);
+    }
+
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      return PinVerifyResult(
+        success: false,
+        attemptsRemaining: maxPinAttempts - u.failedPinAttempts,
+        errorCode: 'invalid_length',
+      );
+    }
+
+    final hash = await _secrets.read(StateMigration.pinSecretKey(u.id));
+    final matched =
+        hash != null && hash.isNotEmpty && PasswordHasher.verify(pin, hash);
+    if (matched) {
+      if (u.failedPinAttempts != 0 || u.pinLockedUntil != null) {
+        _replaceActiveUser(
+          u.copyWith(failedPinAttempts: 0, clearPinLock: true),
+        );
+        await _persist();
+        notifyListeners();
+      }
+      return const PinVerifyResult(
+        success: true,
+        attemptsRemaining: maxPinAttempts,
+      );
+    }
+
+    final nextFailed = u.failedPinAttempts + 1;
+    if (nextFailed >= maxPinAttempts) {
+      final lockUntil = _now().add(pinLockDuration);
+      _replaceActiveUser(
+        u.copyWith(
+          failedPinAttempts: nextFailed,
+          pinLockedUntil: lockUntil,
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return PinVerifyResult(
+        success: false,
+        locked: true,
+        attemptsRemaining: 0,
+        lockRemaining: pinLockDuration,
+        errorCode: 'locked',
+      );
+    }
+
+    _replaceActiveUser(u.copyWith(failedPinAttempts: nextFailed));
+    await _persist();
+    notifyListeners();
+    return PinVerifyResult(
+      success: false,
+      locked: false,
+      attemptsRemaining: maxPinAttempts - nextFailed,
+      errorCode: 'invalid_pin',
+    );
+  }
+
+  Future<bool> verifyPin(String pin) async =>
+      (await verifyPinDetailed(pin)).success;
+
+  /// Sets a new 6-digit transaction PIN (PBKDF2 hashed in [SecretStorage]).
+  /// Returns `false` if [newPin] is not exactly 6 digits.
+  Future<bool> setPin(String newPin) async {
+    final u = user;
+    if (u == null || !RegExp(r'^\d{6}$').hasMatch(newPin)) return false;
+    await _secrets.write(
+      StateMigration.pinSecretKey(u.id),
+      PasswordHasher.hash(newPin),
+    );
+    _replaceActiveUser(
+      u.copyWith(
+        requiresPinReset: false,
+        failedPinAttempts: 0,
+        clearPinLock: true,
       ),
     );
     await _persist();
     notifyListeners();
-    return tx;
+    return true;
   }
 
-  Future<AppTransaction?> exchangeCurrency({
+  // ---- Optional Biometrics (behind BiometricAuthService) ----
+
+  Future<bool> toggleBiometrics(
+    bool enabled, {
+    required String reason,
+  }) async {
+    if (!enabled) {
+      biometricsEnabled = false;
+      await _persist();
+      notifyListeners();
+      return true;
+    }
+    final available = await _biometrics.isAvailable();
+    if (!available) return false;
+    final ok = await _biometrics.authenticate(reason: reason);
+    if (!ok) return false;
+    biometricsEnabled = true;
+    await _persist();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> authenticateWithBiometrics({required String reason}) async {
+    if (!isAuthenticated || !biometricsEnabled || isPinLocked) return false;
+    final available = await _biometrics.isAvailable();
+    if (!available) return false;
+    final ok = await _biometrics.authenticate(reason: reason);
+    if (ok) recordUserActivity();
+    return ok;
+  }
+
+  // ---- KYC Verification (per-user isolated, behind KycService) ----
+
+  KycStatus get kycStatus => user?.kycStatus ?? KycStatus.notSubmitted;
+
+  KycSubmission? get kycSubmission => _activeVault?.kycSubmission;
+
+  /// Submits ID document photo(s) and selfie for the active user, setting status to pending.
+  Future<KycSubmission?> submitKyc({
+    required KycDocumentType documentType,
+    required String idFrontPath,
+    String? idBackPath,
+    required String selfiePath,
+    String? documentRef,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return null;
+
+    final submission = await _kycService.submit(
+      userId: u.id,
+      documentType: documentType,
+      idFrontPath: idFrontPath,
+      idBackPath: idBackPath,
+      selfiePath: selfiePath,
+      documentRef: documentRef,
+    );
+
+    vault.kycSubmission = submission;
+    _replaceActiveUser(u.copyWith(kycStatus: KycStatus.pending));
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: 'KYC submitted',
+        body: 'Your identity documents are pending review (Demo).',
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return submission;
+  }
+
+  /// Demo reviewer action: approves or rejects the active user's pending KYC submission.
+  Future<KycSubmission?> reviewKycDemo({
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    final current = vault?.kycSubmission;
+    if (u == null || vault == null || current == null) return null;
+    if (current.userId != u.id) {
+      throw StateError('Unauthorized: KYC submission belongs to another user.');
+    }
+
+    final reviewed = await _kycService.reviewDemo(
+      submission: current,
+      approve: approve,
+      rejectionReason: rejectionReason,
+    );
+    vault.kycSubmission = reviewed;
+    _replaceActiveUser(u.copyWith(kycStatus: reviewed.status));
+    vault.notifications.insert(
+      0,
+      AppNotification(
+        id: _uuid.v4(),
+        title: approve ? 'Identity verified' : 'Verification rejected',
+        body: approve
+            ? 'Your KYC verification has been approved (Demo).'
+            : (reviewed.rejectionReason ??
+                'Your KYC documents were rejected. Please resubmit.'),
+        date: _now(),
+      ),
+    );
+    await _persist();
+    notifyListeners();
+    return reviewed;
+  }
+
+  /// Resets a rejected KYC state so the user can submit fresh documents.
+  Future<void> resetKycForResubmission() async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return;
+    if (u.kycStatus == KycStatus.verified) return;
+    vault.kycSubmission = null;
+    _replaceActiveUser(u.copyWith(kycStatus: KycStatus.notSubmitted));
+    await _persist();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _inactivityTimer?.cancel();
+    _inactivityTimer = null;
+    super.dispose();
+  }
+
+  // ---- Currency & Ledger Operations (atomic, centimes, idempotent) ----
+
+  Future<void> selectCurrency(String code) async {
+    final vault = _activeVault;
+    if (vault == null) return;
+    vault.selectedCurrency = code;
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<LedgerResult> topUp({
+    required int amountCentimes,
+    required String currency,
+    required String methodLabel,
+    String? idempotencyKey,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final res = await _ledger.executeTopUp(
+      actorUserId: u.id,
+      targetUserId: u.id,
+      vault: vault,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      methodLabel: methodLabel,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
+    );
+    if (res.success && !res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
+
+  Future<LedgerResult> sendTransfer({
+    required String recipientName,
+    required String recipientAccount,
+    required int amountCentimes,
+    required String currency,
+    String? note,
+    bool isOwnTransfer = false,
+    String? idempotencyKey,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final res = await _ledger.executeTransfer(
+      actorUserId: u.id,
+      sourceUserId: u.id,
+      sourceVault: vault,
+      recipientName: recipientName,
+      recipientAccount: recipientAccount,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
+      note: note,
+      isOwnTransfer: isOwnTransfer,
+    );
+    if (res.success && !res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
+
+  /// Resolves a recipient's verified full name from a phone number, account number,
+  /// or scanned FinEase QR payload BEFORE confirming a transfer.
+  Future<RecipientLookupResult?> lookupRecipient(String query) {
+    return _directory.lookup(
+      query: query,
+      registeredUsers: registeredUsers,
+      contacts: contacts,
+    );
+  }
+
+  /// Credits a simulated incoming P2P transfer (Demo) with notification showing
+  /// the sender's name and formatted amount.
+  Future<LedgerResult> receiveDemoTransfer({
+    required String senderName,
+    required int amountCentimes,
+    required String currency,
+    String? note,
+    String? idempotencyKey,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final res = await _ledger.executeIncomingTransfer(
+      actorUserId: u.id,
+      targetUserId: u.id,
+      vault: vault,
+      senderName: senderName,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
+      note: note,
+    );
+    if (res.success && !res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
+
+  Future<LedgerResult> exchangeCurrency({
     required String fromCode,
     required String toCode,
-    required double fromAmount,
+    required int fromAmountCentimes,
+    String? idempotencyKey,
   }) async {
-    final available = balances[fromCode] ?? 0;
-    if (fromAmount <= 0 || fromAmount > available || fromCode == toCode) {
-      return null;
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
     }
-    final rate = Currency.rate(fromCode, toCode);
-    final toAmount = double.parse((fromAmount * rate).toStringAsFixed(2));
-
-    balances[fromCode] = available - fromAmount;
-    balances[toCode] = (balances[toCode] ?? 0) + toAmount;
-
-    final now = DateTime.now();
-    final outTx = AppTransaction(
-      id: _uuid.v4(),
-      type: TxType.exchange,
-      category: TxCategory.exchange,
-      title: '$fromCode → $toCode',
-      subtitle: 'Rate: 1 $fromCode = ${rate.toStringAsFixed(4)} $toCode',
-      amount: -fromAmount,
-      currency: fromCode,
-      date: now,
+    final res = await _ledger.executeExchange(
+      actorUserId: u.id,
+      targetUserId: u.id,
+      vault: vault,
+      fromCode: fromCode,
+      toCode: toCode,
+      fromAmountCentimes: fromAmountCentimes,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
     );
-    final inTx = AppTransaction(
-      id: _uuid.v4(),
-      type: TxType.exchange,
-      category: TxCategory.exchange,
-      title: '$fromCode → $toCode',
-      subtitle: 'Converted from $fromCode',
-      amount: toAmount,
-      currency: toCode,
-      date: now,
-    );
-    transactions.insert(0, inTx);
-    transactions.insert(0, outTx);
+    if (res.success && !res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
 
-    notifications.insert(
+  /// Executes an external mock provider payment with atomic debit and automatic
+  /// refund on failure.
+  Future<LedgerResult> payExternal({
+    required int amountCentimes,
+    required String currency,
+    required String title,
+    required String subtitle,
+    required TxCategory category,
+    required ExternalProviderCall providerCall,
+    String? note,
+    String? idempotencyKey,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final res = await _ledger.executeExternalPayment(
+      actorUserId: u.id,
+      targetUserId: u.id,
+      vault: vault,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      title: title,
+      subtitle: subtitle,
+      category: category,
+      idempotencyKey: idempotencyKey ?? _uuid.v4(),
+      providerCall: providerCall,
+      note: note,
+    );
+    if (!res.wasDuplicate) {
+      await _persist();
+      notifyListeners();
+    }
+    return res;
+  }
+
+  // ---- Bills (Algérie Télécom ADSL/Fibre) & Algérie Poste CCP RIP ----
+
+  Future<TelecomSubscriberInfo?> fetchTelecomBill({
+    required TelecomServiceType serviceType,
+    required String lineNumber,
+  }) =>
+      _billsService.fetchTelecomBill(
+        serviceType: serviceType,
+        lineNumber: lineNumber,
+      );
+
+  Future<LedgerResult> payTelecomBill({
+    required TelecomSubscriberInfo bill,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) {
+    final key = idempotencyKey ?? _uuid.v4();
+    final kindLabel =
+        bill.serviceType == TelecomServiceType.fibre ? 'Fibre' : 'ADSL';
+    return payExternal(
+      amountCentimes: bill.amountCentimes,
+      currency: 'DZD',
+      title: 'Algérie Télécom $kindLabel',
+      subtitle: '${bill.subscriberName} • ${bill.lineNumber} (Demo)',
+      category: TxCategory.bills,
+      note: '${bill.planName} • Ref ${bill.reference}',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _billsService.payTelecomBill(bill: bill, idempotencyKey: key);
+      },
+    );
+  }
+
+  Future<CcpAccountInfo?> lookupCcpRip(String rawRip) =>
+      _billsService.lookupCcpRip(rawRip);
+
+  Future<LedgerResult> sendCcpTransfer({
+    required CcpAccountInfo recipient,
+    required int amountCentimes,
+    String? note,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) {
+    final key = idempotencyKey ?? _uuid.v4();
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: 'CCP • ${recipient.holderName}',
+      subtitle: 'RIP ••••${recipient.rip20.substring(16)} (Demo)',
+      category: TxCategory.transfers,
+      note: note?.trim().isNotEmpty == true ? note!.trim() : 'CCP RIP transfer (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _billsService.sendCcpTransfer(
+          recipient: recipient,
+          amountCentimes: amountCentimes,
+          idempotencyKey: key,
+        );
+      },
+    );
+  }
+
+  // ---- Mobile Phone Top-Up (Mobilis 06 / Djezzy 07 / Ooredoo 05) ----
+
+  Future<LedgerResult> executePhoneTopUp({
+    required String rawPhone,
+    required int amountCentimes,
+    String? idempotencyKey,
+    bool simulateProviderFailure = false,
+  }) async {
+    final localPhone = PhoneTopUpService.normalizeLocalMobile(rawPhone);
+    final operator = PhoneTopUpService.detectOperator(localPhone);
+    if (!PhoneTopUpService.isValidMobile(localPhone) || operator == null) {
+      return const LedgerResult(success: false, errorCode: 'invalid_phone');
+    }
+    final key = idempotencyKey ?? _uuid.v4();
+    return payExternal(
+      amountCentimes: amountCentimes,
+      currency: 'DZD',
+      title: '${operator.displayName} Top-Up',
+      subtitle: '$localPhone (Demo)',
+      category: TxCategory.bills,
+      note: 'Mobile recharge • ${operator.displayName} (Demo)',
+      idempotencyKey: key,
+      providerCall: () async {
+        if (simulateProviderFailure) return false;
+        return _phoneTopUpService.topUp(
+          operator: operator,
+          localPhone10: localPhone,
+          amountCentimes: amountCentimes,
+          idempotencyKey: key,
+        );
+      },
+    );
+  }
+
+  // ---- Deposits: Algerian Banks (RIB), BaridiMob (RIP), & Linked Card (OTP) ----
+
+  List<DepositRequest> get depositRequests =>
+      List.unmodifiable(_activeVault?.depositRequests ?? const []);
+
+  String generateDepositReference() => _depositService.generateReference();
+
+  Future<DepositRequest?> submitManualDeposit({
+    required DepositMethod method,
+    required String providerName,
+    required String destinationAccount20,
+    required String reference,
+    required int amountCentimes,
+    required String currency,
+    required String receiptPath,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) return null;
+
+    final req = await _depositService.createPendingDeposit(
+      userId: u.id,
+      method: method,
+      providerName: providerName,
+      destinationAccount20: destinationAccount20,
+      reference: reference,
+      amountCentimes: amountCentimes,
+      currency: currency,
+      receiptPath: receiptPath,
+    );
+    vault.depositRequests.insert(0, req);
+    vault.notifications.insert(
       0,
       AppNotification(
         id: _uuid.v4(),
-        title: 'Currency exchanged',
+        title: 'Deposit pending review',
         body:
-            'Converted ${Currency.byCode(fromCode).symbol}${fromAmount.toStringAsFixed(2)} to ${Currency.byCode(toCode).symbol}${toAmount.toStringAsFixed(2)}',
-        date: now,
+            '${Money.format(amountCentimes, Currency.byCode(currency))} via $providerName (Ref $reference) awaiting demo approval.',
+        date: _now(),
       ),
     );
     await _persist();
     notifyListeners();
-    return outTx;
+    return req;
   }
 
-  // ---- Cards ----
+  /// Mock admin reviewer: approves (atomically crediting balance once) or rejects
+  /// a pending Algerian bank / BaridiMob deposit request.
+  Future<LedgerResult> reviewDepositDemo({
+    required String depositId,
+    required bool approve,
+    String? rejectionReason,
+  }) async {
+    final u = user;
+    final vault = _activeVault;
+    if (u == null || vault == null) {
+      return const LedgerResult(success: false, errorCode: 'unauthenticated');
+    }
+    final idx = vault.depositRequests.indexWhere((d) => d.id == depositId);
+    if (idx < 0) {
+      return const LedgerResult(success: false, errorCode: 'not_found');
+    }
+    final current = vault.depositRequests[idx];
+    if (current.userId != u.id) {
+      throw StateError('Unauthorized: deposit belongs to another user.');
+    }
+    if (current.status != DepositStatus.pending) {
+      return LedgerResult(
+        success: current.status == DepositStatus.approved,
+        wasDuplicate: true,
+      );
+    }
+
+    if (!approve) {
+      vault.depositRequests[idx] = current.copyWith(
+        status: DepositStatus.rejected,
+        reviewedAt: _now(),
+        rejectionReason: rejectionReason ?? 'Transfer receipt could not be verified (Demo).',
+      );
+      vault.notifications.insert(
+        0,
+        AppNotification(
+          id: _uuid.v4(),
+          title: 'Deposit rejected (Demo)',
+          body:
+              '${current.providerName} deposit (${current.reference}) was rejected.',
+          date: _now(),
+        ),
+      );
+      await _persist();
+      notifyListeners();
+      return const LedgerResult(success: false, errorCode: 'deposit_rejected');
+    }
+
+    // Atomic credit using deposit ID as idempotency key (never double-credits)
+    final creditRes = await topUp(
+      amountCentimes: current.amountCentimes,
+      currency: current.currency,
+      methodLabel: '${current.providerName} (Demo • ${current.reference})',
+      idempotencyKey: 'dep_credit_${current.id}',
+    );
+    if (creditRes.success) {
+      vault.depositRequests[idx] = current.copyWith(
+        status: DepositStatus.approved,
+        reviewedAt: _now(),
+      );
+      await _persist();
+      notifyListeners();
+    }
+    return creditRes;
+  }
+
+  /// Requests a mock 3DS/OTP code for an Edahabia / CIB card deposit.
+  Future<OtpChallenge?> requestCardDepositOtp() async {
+    final u = user;
+    if (u == null) return null;
+    final phone = u.phone.isNotEmpty ? u.phone : '+213555234567';
+    return _otpService.sendOtp(phone);
+  }
+
+  /// Verifies the mock OTP and credits the wallet atomically from a linked card.
+  Future<LedgerResult> confirmCardOtpDeposit({
+    required String cardLabel,
+    required int amountCentimes,
+    required String currency,
+    required String challengeId,
+    required String otpCode,
+    String? idempotencyKey,
+  }) async {
+    final verify = await _otpService.verifyOtp(
+      challengeId: challengeId,
+      code: otpCode,
+    );
+    if (!verify.success) {
+      return LedgerResult(
+        success: false,
+        errorCode: verify.errorCode ?? 'otp_invalid',
+      );
+    }
+    return topUp(
+      amountCentimes: amountCentimes,
+      currency: currency,
+      methodLabel: '$cardLabel (Demo OTP)',
+      idempotencyKey: idempotencyKey,
+    );
+  }
+
+  // ---- Cards (tokenized only, never full PAN/CVV) ----
 
   Future<void> toggleFreezeCard(String cardId) async {
-    final idx = cards.indexWhere((c) => c.id == cardId);
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) return;
-    final current = cards[idx];
-    cards[idx] = current.copyWith(
+    final current = vault.cards[idx];
+    vault.cards[idx] = current.copyWith(
       status: current.isFrozen ? CardStatus.active : CardStatus.frozen,
     );
     await _persist();
     notifyListeners();
   }
 
-  Future<void> updateCardLimit(String cardId, double newLimit) async {
-    final idx = cards.indexWhere((c) => c.id == cardId);
+  Future<void> updateCardLimit(String cardId, int newLimitCentimes) async {
+    final vault = _activeVault;
+    if (vault == null || newLimitCentimes <= 0) return;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) return;
-    cards[idx] = cards[idx].copyWith(monthlyLimit: newLimit);
+    vault.cards[idx] =
+        vault.cards[idx].copyWith(monthlyLimitCentimes: newLimitCentimes);
     await _persist();
     notifyListeners();
   }
@@ -766,9 +1515,11 @@ class AppStore extends ChangeNotifier {
     bool? contactless,
     bool? atmWithdrawals,
   }) async {
-    final idx = cards.indexWhere((c) => c.id == cardId);
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) return;
-    cards[idx] = cards[idx].copyWith(
+    vault.cards[idx] = vault.cards[idx].copyWith(
       onlinePayments: onlinePayments,
       contactless: contactless,
       atmWithdrawals: atmWithdrawals,
@@ -777,27 +1528,31 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<PaymentCard> orderPhysicalCard({required String deliveryAddress}) async {
-    final rng = Random();
-    final numStr = '4916${List.generate(12, (_) => rng.nextInt(10)).join()}';
+  Future<PaymentCard?> orderPhysicalCard({
+    required String deliveryAddress,
+  }) async {
+    final vault = _activeVault;
+    if (vault == null) return null;
+    final rng = Random.secure();
+    final last4 = List.generate(4, (_) => rng.nextInt(10)).join();
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.physical,
       holder: user?.fullName ?? 'John Doe',
-      number: numStr,
+      token: 'tok_fin_${_uuid.v4()}',
+      last4: last4,
       expiry: '06/29',
-      cvv: '${100 + rng.nextInt(899)}',
       status: CardStatus.active,
-      monthlyLimit: 10000,
+      monthlyLimitCentimes: 1000000, // 10,000.00
       deliveryAddress: deliveryAddress,
     );
-    cards.add(card);
-    notifications.insert(
+    vault.cards.add(card);
+    vault.notifications.insert(
       0,
       AppNotification(
         id: _uuid.v4(),
         title: 'Physical card ordered',
-        body: 'Your physical FinEase Visa card is on the way to $deliveryAddress.',
+        body: 'Your physical Finease card is on the way to $deliveryAddress.',
         date: DateTime.now(),
       ),
     );
@@ -806,27 +1561,31 @@ class AppStore extends ChangeNotifier {
     return card;
   }
 
-  Future<PaymentCard> createVirtualCard() async {
-    final rng = Random();
-    final numStr = '4532${List.generate(12, (_) => rng.nextInt(10)).join()}';
+  Future<PaymentCard?> createVirtualCard() async {
+    final vault = _activeVault;
+    if (vault == null) return null;
+    final rng = Random.secure();
+    final last4 = List.generate(4, (_) => rng.nextInt(10)).join();
     final card = PaymentCard(
       id: _uuid.v4(),
       kind: CardKind.virtual,
       holder: user?.fullName ?? 'John Doe',
-      number: numStr,
+      token: 'tok_fin_${_uuid.v4()}',
+      last4: last4,
       expiry: '09/29',
-      cvv: '${100 + rng.nextInt(899)}',
       status: CardStatus.active,
-      monthlyLimit: 3000,
+      monthlyLimitCentimes: 300000, // 3,000.00
     );
-    cards.add(card);
+    vault.cards.add(card);
     await _persist();
     notifyListeners();
     return card;
   }
 
   Future<void> deleteCard(String cardId) async {
-    cards.removeWhere((c) => c.id == cardId);
+    final vault = _activeVault;
+    if (vault == null) return;
+    vault.cards.removeWhere((c) => c.id == cardId);
     await _persist();
     notifyListeners();
   }
@@ -834,29 +1593,31 @@ class AppStore extends ChangeNotifier {
   // ---- Scheduled deposits & notifications & profile ----
 
   Future<void> addScheduledDeposit({
-    required double amount,
+    required int amountCentimes,
     required String currency,
     required String frequency,
     required int dayOfMonth,
     required String goalName,
   }) async {
-    scheduledDeposits.add(
+    final vault = _activeVault;
+    if (vault == null || amountCentimes <= 0) return;
+    vault.scheduledDeposits.add(
       ScheduledDeposit(
         id: _uuid.v4(),
-        amount: amount,
+        amountCentimes: amountCentimes,
         currency: currency,
         frequency: frequency,
         dayOfMonth: dayOfMonth,
         goalName: goalName,
       ),
     );
-    notifications.insert(
+    vault.notifications.insert(
       0,
       AppNotification(
         id: _uuid.v4(),
         title: 'Auto-savings scheduled',
         body:
-            '${Currency.byCode(currency).symbol}${amount.toStringAsFixed(0)} $frequency for "$goalName".',
+            '${Money.format(amountCentimes, Currency.byCode(currency), compactWhole: true)} $frequency for "$goalName".',
         date: DateTime.now(),
       ),
     );
@@ -865,16 +1626,21 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> toggleScheduledDeposit(String id) async {
-    final idx = scheduledDeposits.indexWhere((d) => d.id == id);
+    final vault = _activeVault;
+    if (vault == null) return;
+    final idx = vault.scheduledDeposits.indexWhere((d) => d.id == id);
     if (idx < 0) return;
-    scheduledDeposits[idx] =
-        scheduledDeposits[idx].copyWith(active: !scheduledDeposits[idx].active);
+    vault.scheduledDeposits[idx] = vault.scheduledDeposits[idx]
+        .copyWith(active: !vault.scheduledDeposits[idx].active);
     await _persist();
     notifyListeners();
   }
 
   Future<void> markAllNotificationsRead() async {
-    notifications = notifications.map((n) => n.copyWith(read: true)).toList();
+    final vault = _activeVault;
+    if (vault == null) return;
+    vault.notifications =
+        vault.notifications.map((n) => n.copyWith(read: true)).toList();
     await _persist();
     notifyListeners();
   }
@@ -886,21 +1652,18 @@ class AppStore extends ChangeNotifier {
     String? country,
     String? address,
     String? city,
-    String? passcode,
   }) async {
-    if (user == null) return;
-    user = user!.copyWith(
+    final u = user;
+    if (u == null) return;
+    user = u.copyWith(
       firstName: firstName,
       lastName: lastName,
       phone: phone,
       country: country,
       address: address,
       city: city,
-      passcode: passcode,
     );
-    final idx = registeredUsers.indexWhere(
-      (u) => u.email.toLowerCase() == user!.email.toLowerCase(),
-    );
+    final idx = registeredUsers.indexWhere((x) => x.id == u.id);
     if (idx >= 0) registeredUsers[idx] = user!;
     await _persist();
     notifyListeners();
@@ -913,28 +1676,31 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Analytics helpers ----
+  // ---- Analytics helpers (integer centimes) ----
 
-  double totalSpent(String currency) => transactions
-      .where((t) => t.currency == currency && t.amount < 0)
-      .fold(0.0, (sum, t) => sum + t.amount.abs());
+  int totalSpentCentimes(String currency) => transactions
+      .where((t) =>
+          t.currency == currency &&
+          t.amountCentimes < 0 &&
+          t.status != 'refunded')
+      .fold(0, (sum, t) => sum + t.amountCentimes.abs());
 
-  double totalIncome(String currency) => transactions
-      .where((t) => t.currency == currency && t.amount > 0)
-      .fold(0.0, (sum, t) => sum + t.amount);
+  int totalIncomeCentimes(String currency) => transactions
+      .where((t) =>
+          t.currency == currency &&
+          t.amountCentimes > 0 &&
+          t.type != TxType.refund)
+      .fold(0, (sum, t) => sum + t.amountCentimes);
 
-  Map<TxCategory, double> spendingByCategory(String currency) {
-    final map = <TxCategory, double>{};
+  Map<TxCategory, int> spendingByCategoryCentimes(String currency) {
+    final map = <TxCategory, int>{};
     for (final t in transactions) {
-      if (t.currency == currency && t.amount < 0) {
-        map[t.category] = (map[t.category] ?? 0) + t.amount.abs();
+      if (t.currency == currency &&
+          t.amountCentimes < 0 &&
+          t.status != 'refunded') {
+        map[t.category] = (map[t.category] ?? 0) + t.amountCentimes.abs();
       }
     }
     return map;
-  }
-
-  bool verifyPasscode(String code) {
-    final expected = user?.passcode ?? '1234';
-    return code == expected;
   }
 }

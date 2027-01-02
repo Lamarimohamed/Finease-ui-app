@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -88,7 +89,7 @@ class _SignUpFlowScreenState extends State<SignUpFlowScreen> {
         return _firstNameCtrl.text.trim().isNotEmpty &&
             _lastNameCtrl.text.trim().isNotEmpty;
       case 6:
-        return _passcode.length == 4;
+        return _passcode.length == 6;
       case 7:
         return true;
       default:
@@ -112,7 +113,7 @@ class _SignUpFlowScreenState extends State<SignUpFlowScreen> {
       ..draftLastName = _lastNameCtrl.text.trim()
       ..draftDob = _dobCtrl.text.trim()
       ..draftAddress = _addressCtrl.text.trim()
-      ..draftPasscode = _passcode.isEmpty ? '1234' : _passcode;
+      ..draftPasscode = _passcode;
     await store.completeRegistration(startWithStarterFunds: _starterFunds);
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
@@ -441,21 +442,21 @@ class _SignUpFlowScreenState extends State<SignUpFlowScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Create passcode', style: AppText.largeTitle),
+            Text(context.tr('create_passcode'), style: AppText.largeTitle),
             const SizedBox(height: 8),
             Text(
-              'Set a 4-digit passcode to confirm transfers and reveal your card details.',
+              context.tr('create_pin_sub'),
               style: AppText.footnote.copyWith(fontSize: 14),
             ),
             const SizedBox(height: 28),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(4, (i) {
+              children: List.generate(6, (i) {
                 final filled = i < _passcode.length;
                 return Container(
-                  width: 18,
-                  height: 18,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  width: 15,
+                  height: 15,
+                  margin: const EdgeInsets.symmetric(horizontal: 7),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: filled ? AppColors.primary : Colors.transparent,
@@ -470,7 +471,7 @@ class _SignUpFlowScreenState extends State<SignUpFlowScreen> {
             const SizedBox(height: 28),
             _InlinePasscodePad(
               onDigit: (d) {
-                if (_passcode.length < 4) {
+                if (_passcode.length < 6) {
                   setState(() => _passcode += d);
                 }
               },

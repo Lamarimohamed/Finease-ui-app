@@ -1,0 +1,89 @@
+{
+  "baridiMobDemoRip": "00799999004512893401",
+  "banks": [
+    {
+      "id": "bea",
+      "code": "BEA",
+      "nameEn": "BEA (Banque Extérieure d'Algérie)",
+      "nameAr": "بنك الجزائر الخارجي (BEA)",
+      "demoRib20": "00200012120000123456"
+    },
+    {
+      "id": "bna",
+      "code": "BNA",
+      "nameEn": "BNA (Banque Nationale d'Algérie)",
+      "nameAr": "البنك الوطني الجزائري (BNA)",
+      "demoRib20": "00100601030000234567"
+    },
+    {
+      "id": "cpa",
+      "code": "CPA",
+      "nameEn": "CPA (Crédit Populaire d'Algérie)",
+      "nameAr": "القرض الشعبي الجزائري (CPA)",
+      "demoRib20": "00400105401000345678"
+    },
+    {
+      "id": "badr",
+      "code": "BADR",
+      "nameEn": "BADR (Banque de l'Agriculture et du Développement Rural)",
+      "nameAr": "بنك الفلاحة والتنمية الريفية (BADR)",
+      "demoRib20": "00300402000000456789"
+    },
+    {
+      "id": "bdl",
+      "code": "BDL",
+      "nameEn": "BDL (Banque de Développement Local)",
+      "nameAr": "بنك التنمية المحلية (BDL)",
+      "demoRib20": "00500168400000567890"
+    },
+    {
+      "id": "cnep",
+      "code": "CNEP",
+      "nameEn": "CNEP-Banque",
+      "nameAr": "الصندوق الوطني للتوفير والاحتياط (CNEP-Banque)",
+      "demoRib20": "00600201010000678901"
+    },
+    {
+      "id": "al_baraka",
+      "code": "BARAKA",
+      "nameEn": "Al Baraka Bank Algeria",
+      "nameAr": "بنك البركة الجزائري",
+      "demoRib20": "00800001100000789012"
+    },
+    {
+      "id": "al_salam",
+      "code": "ALSALAM",
+      "nameEn": "Al Salam Bank Algeria",
+      "nameAr": "مصرف السلام الجزائر",
+      "demoRib20": "03500001200000890123"
+    },
+    {
+      "id": "agb",
+      "code": "AGB",
+      "nameEn": "AGB (Gulf Bank Algeria)",
+      "nameAr": "بنك الخليج الجزائر (AGB)",
+      "demoRib20": "03200001300000901234"
+    },
+    {
+      "id": "sga",
+      "code": "SGA",
+      "nameEn": "Société Générale Algérie",
+      "nameAr": "سوسيتي جنرال الجزائر",
+      "demoRib20": "02100001400000112233"
+    },
+    {
+      "id": "bnpp",
+      "code": "BNPP",
+      "nameEn": "BNP Paribas El Djazaïr",
+      "nameAr": "بي أن بي باريبا الجزائر",
+      "demoRib20": "02700701500000223344"
+    },
+    {
+      "id": "trust",
+      "code": "TRUST",
+      "nameEn": "Trust Bank Algeria",
+      "nameAr": "تراست بنك الجزائر",
+      "demoRib20": "03100001600000334455"
+    }
+  ]
+}

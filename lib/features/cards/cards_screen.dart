@@ -1,9 +1,9 @@
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -16,7 +16,7 @@ import 'order_physical_card_screen.dart';
 /// - Virtual card screen (`162:11176`)
 /// - Frozen virtual card (`173:6536`)
 /// - Limit bottom sheet (`173:6798`)
-/// - Card details behind passcode (`174:7902` / `174:9835`)
+/// - Card details behind PIN (`174:7902` / `174:9835`)
 /// - Physical card tab (`172:6200`)
 /// - Card management (`177:10173`)
 class CardsScreen extends StatefulWidget {
@@ -27,9 +27,32 @@ class CardsScreen extends StatefulWidget {
 }
 
 class _CardsScreenState extends State<CardsScreen> {
+  late final PageController _pageController;
   int _segment = 0; // 0: Virtual card, 1: Physical card
   int _cardIndex = 0;
   final Set<String> _revealedCardIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController(viewportFraction: 0.9);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _switchSegment(int segment) {
+    setState(() {
+      _segment = segment;
+      _cardIndex = 0;
+    });
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(0);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,10 +124,7 @@ class _CardsScreenState extends State<CardsScreen> {
                     context.tr('physical_card'),
                   ],
                   selectedIndex: _segment,
-                  onChanged: (i) => setState(() {
-                    _segment = i;
-                    _cardIndex = 0;
-                  }),
+                  onChanged: _switchSegment,
                 ),
               ),
             ),
@@ -127,7 +147,11 @@ class _CardsScreenState extends State<CardsScreen> {
                   child: Column(
                     children: [
                       Text(
-                        '${cur.symbol}${NumberFormat('#,##0.##').format(store.currentBalance)}',
+                        Money.format(
+                          store.currentBalanceCentimes,
+                          cur,
+                          compactWhole: true,
+                        ),
                         style: AppText.display,
                       ),
                       const SizedBox(height: 2),
@@ -145,10 +169,7 @@ class _CardsScreenState extends State<CardsScreen> {
                 child: SizedBox(
                   height: 205,
                   child: PageView.builder(
-                    controller: PageController(
-                      viewportFraction: 0.9,
-                      initialPage: _cardIndex,
-                    ),
+                    controller: _pageController,
                     itemCount: filtered.length,
                     onPageChanged: (i) => setState(() => _cardIndex = i),
                     itemBuilder: (_, i) {
@@ -268,7 +289,7 @@ class _CardsScreenState extends State<CardsScreen> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                '\$${NumberFormat('#,##0').format(activeCard.spentThisMonth)} / \$${NumberFormat('#,##0').format(activeCard.monthlyLimit)}',
+                                '${Money.format(activeCard.spentThisMonthCentimes, Currency.usd, compactWhole: true)} / ${Money.format(activeCard.monthlyLimitCentimes, Currency.usd, compactWhole: true)}',
                                 style: AppText.footnoteSemibold.copyWith(
                                   color: AppColors.primary,
                                 ),
@@ -282,9 +303,11 @@ class _CardsScreenState extends State<CardsScreen> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(100),
                           child: LinearProgressIndicator(
-                            value: (activeCard.spentThisMonth /
-                                    activeCard.monthlyLimit)
-                                .clamp(0.0, 1.0),
+                            value: activeCard.monthlyLimitCentimes > 0
+                                ? (activeCard.spentThisMonthCentimes /
+                                        activeCard.monthlyLimitCentimes)
+                                    .clamp(0.0, 1.0)
+                                : 0.0,
                             minHeight: 6,
                             backgroundColor: AppColors.stroke,
                             valueColor:
@@ -362,10 +385,16 @@ class _CardsScreenState extends State<CardsScreen> {
     }
     final ok = await showPasscodeVerificationSheet(
       context,
-      onVerify: store.verifyPasscode,
-      title: 'Card details',
-      subtitle:
-          'Enter your 4-digit passcode to view card details (demo: ${store.user?.passcode ?? '1234'})',
+      onVerifyDetailed: store.verifyPinDetailed,
+      onSetNewPin: store.setPin,
+      requiresPinReset: store.requiresPinReset,
+      isLocked: store.isPinLocked,
+      lockRemaining: store.pinLockRemaining,
+      biometricsAvailable: store.biometricsEnabled,
+      onBiometricUnlock: () => store.authenticateWithBiometrics(
+        reason: context.tr('biometric_reason'),
+      ),
+      title: context.tr('card_details'),
     );
     if (!ok || !mounted) return;
     setState(() => _revealedCardIds.add(card.id));
@@ -373,6 +402,9 @@ class _CardsScreenState extends State<CardsScreen> {
   }
 
   void _showCardDetailsSheet(BuildContext context, PaymentCard card) {
+    final tokenSuffix = card.token.length > 8
+        ? '••••${card.token.substring(card.token.length - 6)}'
+        : card.token;
     showModalBottomSheet(
       context: context,
       builder: (ctx) => SafeArea(
@@ -382,15 +414,20 @@ class _CardsScreenState extends State<CardsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Card details', style: AppText.title2),
+              Text(context.tr('card_details'), style: AppText.title2),
               const SizedBox(height: 16),
               _CopyableDetail('Cardholder', card.holder),
-              _CopyableDetail('Card number', card.formattedNumber),
+              _CopyableDetail('Card number', card.maskedNumber),
               _CopyableDetail('Expiry date', card.expiry),
-              _CopyableDetail('Security code (CVV)', card.cvv),
+              _CopyableDetail(context.tr('card_token_ref'), tokenSuffix),
+              const SizedBox(height: 6),
+              Text(
+                context.tr('card_no_pan_note'),
+                style: AppText.caption1.copyWith(fontWeight: FontWeight.w400),
+              ),
               const SizedBox(height: 16),
               PrimaryButton(
-                label: 'Done',
+                label: context.tr('done'),
                 onPressed: () => Navigator.of(ctx).pop(),
               ),
             ],
@@ -401,7 +438,8 @@ class _CardsScreenState extends State<CardsScreen> {
   }
 
   void _showLimitSheet(BuildContext context, AppStore store, PaymentCard card) {
-    double tempLimit = card.monthlyLimit.clamp(50.0, 25000.0);
+    int tempLimitCentimes =
+        card.monthlyLimitCentimes.clamp(5000, 2500000); // $50..$25,000
     showModalBottomSheet(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -412,7 +450,7 @@ class _CardsScreenState extends State<CardsScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Limit', style: AppText.title2),
+                Text(context.tr('limit'), style: AppText.title2),
                 const SizedBox(height: 6),
                 const Text(
                   'Adjust the monthly spending limit for this card.',
@@ -421,17 +459,19 @@ class _CardsScreenState extends State<CardsScreen> {
                 const SizedBox(height: 18),
                 Center(
                   child: Text(
-                    '\$${NumberFormat('#,##0.00').format(tempLimit)}',
+                    Money.format(tempLimitCentimes, Currency.usd),
                     style: AppText.display.copyWith(color: AppColors.primary),
                   ),
                 ),
                 Slider(
-                  value: tempLimit,
+                  value: Money.toDisplayDouble(tempLimitCentimes),
                   min: 50,
                   max: 25000,
                   divisions: 100,
                   activeColor: AppColors.primary,
-                  onChanged: (v) => setModalState(() => tempLimit = v),
+                  onChanged: (v) => setModalState(
+                    () => tempLimitCentimes = (v.round()) * 100,
+                  ),
                 ),
                 const Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -442,9 +482,9 @@ class _CardsScreenState extends State<CardsScreen> {
                 ),
                 const SizedBox(height: 20),
                 PrimaryButton(
-                  label: 'Save limit',
+                  label: context.tr('save_limit'),
                   onPressed: () {
-                    store.updateCardLimit(card.id, tempLimit);
+                    store.updateCardLimit(card.id, tempLimitCentimes);
                     Navigator.of(ctx).pop();
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Card limit updated')),
@@ -470,9 +510,9 @@ class _PhysicalCardPromo extends StatelessWidget {
       id: 'preview_physical',
       kind: CardKind.physical,
       holder: 'John Doe',
-      number: '1234954624863971',
+      token: 'tok_fin_preview_physical',
+      last4: '3971',
       expiry: '05/27',
-      cvv: '000',
     );
     return Padding(
       padding: const EdgeInsets.all(16),

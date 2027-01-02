@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/l10n/app_l10n.dart';
+import '../../core/money/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../data/app_store.dart';
@@ -16,6 +17,8 @@ import '../cards/order_physical_card_screen.dart';
 import '../exchange/exchange_screen.dart';
 import '../topup/topup_screen.dart';
 import '../transfer/transfer_form_screen.dart';
+import '../wallet/transaction_history_screen.dart';
+import '../wallet/transaction_receipt_sheet.dart';
 
 /// Home screen faithfully implementing Figma `Home screen 1` (`250:14860`)
 /// and `Home screen after transaction` (`151:6371`).
@@ -38,21 +41,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onConvertFromChanged(String raw) {
-    final val = double.tryParse(raw.replaceAll(',', '.'));
-    if (val == null || val <= 0) {
+    final centimes = Money.parseToCentimes(raw);
+    if (centimes == null || centimes <= 0) {
       _convertToCtrl.clear();
       return;
     }
-    final rate = Currency.rate('USD', 'EUR');
-    _convertToCtrl.text = (val * rate).toStringAsFixed(2);
+    final converted = Money.convertCentimes(
+      amountCentimes: centimes,
+      fromCode: 'USD',
+      toCode: 'EUR',
+    );
+    _convertToCtrl.text = Money.formatEditable(converted);
   }
 
-  String _formatBalance(double value, Currency currency) {
-    if (value == 0) return '${currency.symbol}0';
-    final hasCents = (value - value.truncateToDouble()).abs() > 0.001;
-    final fmt = NumberFormat(hasCents ? '#,##0.00' : '#,##0');
-    return '${currency.symbol}${fmt.format(value)}';
-  }
+  String _formatBalance(int centimes, Currency currency) =>
+      Money.format(centimes, currency, compactWhole: true);
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +98,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       children: [
                         IconButton(
-                          onPressed: () => _showSearchSheet(context, store),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const TransactionHistoryScreen(),
+                            ),
+                          ),
                           icon: SvgPicture.asset(
                             'assets/figma/common/ic_search.svg',
                             width: 24,
@@ -175,12 +182,38 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      _formatBalance(store.currentBalance, currency),
+                      store.balanceHidden
+                          ? '••••••'
+                          : _formatBalance(
+                              store.currentBalanceCentimes,
+                              currency,
+                            ),
                       style: AppText.display,
                     ),
                     const SizedBox(height: 6),
-                    Text(context.tr('balance'),
-                        style: AppText.subheadingSemibold),
+                    GestureDetector(
+                      onTap: store.toggleBalanceHidden,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            context.tr('balance'),
+                            style: AppText.subheadingSemibold,
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            store.balanceHidden
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                            color: AppColors.body,
+                            semanticLabel: store.balanceHidden
+                                ? context.tr('show_balance')
+                                : context.tr('hide_balance'),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 22),
 
                     // Small Actions Row: Add, Transfer, Send, Exchange
@@ -271,9 +304,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             style: AppText.footnoteSemibold),
                         if (txs.isNotEmpty)
                           GestureDetector(
-                            onTap: () => _showAllTransactionsSheet(
-                              context,
-                              store.allTransactionsSorted,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const TransactionHistoryScreen(),
+                              ),
                             ),
                             child: Text(
                               context.tr('see_all'),
@@ -479,7 +513,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '${d.goalName} • ${Currency.byCode(d.currency).symbol}${d.amount.toStringAsFixed(0)} ${d.frequency}',
+                                      '${d.goalName} • ${Money.format(d.amountCentimes, Currency.byCode(d.currency), compactWhole: true)} ${d.frequency}',
                                       style: AppText.footnoteSemibold,
                                     ),
                                   ),
@@ -664,14 +698,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       height: 42,
                       label: context.tr('convert'),
                       onPressed: () {
-                        final initial =
-                            double.tryParse(_convertFromCtrl.text) ?? 100;
+                        final initialCentimes =
+                            Money.parseToCentimes(_convertFromCtrl.text) ??
+                                10000;
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => ExchangeScreen(
                               initialFrom: 'USD',
                               initialTo: 'EUR',
-                              initialAmount: initial,
+                              initialAmountCentimes: initialCentimes,
                             ),
                           ),
                         );
@@ -715,7 +750,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: SingleChildScrollView(
                   child: Column(
                     children: Currency.all.map((c) {
-                      final bal = store.balances[c.code] ?? 0;
+                      final bal = store.balancesCentimes[c.code] ?? 0;
                       final selected = c.code == store.selectedCurrency;
                       return ListTile(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -723,7 +758,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: Text('${c.localizedName(isAr)} (${c.code})',
                             style: AppText.subheadingSemibold),
                         subtitle: Text(
-                          '${context.tr('balance')}: ${_formatBalance(bal, c)}',
+                          '${context.tr('balance')}: ${store.balanceHidden ? '••••••' : _formatBalance(bal, c)}',
                           style: AppText.footnote,
                         ),
                         trailing: selected
@@ -747,79 +782,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showScheduleDepositSheet(BuildContext context, AppStore store) {
-    final amountCtrl = TextEditingController(text: '100');
-    final goalCtrl = TextEditingController(text: 'Emergency Fund');
-    String frequency = 'Monthly';
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Schedule auto-savings', style: AppText.title2),
-                const SizedBox(height: 6),
-                const Text(
-                  'Automatically move funds to your savings goal on your schedule.',
-                  style: AppText.footnote,
-                ),
-                const SizedBox(height: 16),
-                FinEaseInput(
-                  label: 'Goal name',
-                  controller: goalCtrl,
-                ),
-                const SizedBox(height: 12),
-                FinEaseInput(
-                  label: 'Amount (${store.selectedCurrency})',
-                  controller: amountCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                ),
-                const SizedBox(height: 12),
-                FinEaseSegmentedPicker(
-                  options: const ['Weekly', 'Bi-weekly', 'Monthly'],
-                  selectedIndex:
-                      ['Weekly', 'Bi-weekly', 'Monthly'].indexOf(frequency),
-                  onChanged: (i) => setModalState(
-                    () => frequency = ['Weekly', 'Bi-weekly', 'Monthly'][i],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                PrimaryButton(
-                  label: 'Save schedule',
-                  onPressed: () {
-                    final amt = double.tryParse(amountCtrl.text) ?? 0;
-                    if (amt <= 0) return;
-                    store.addScheduledDeposit(
-                      amount: amt,
-                      currency: store.selectedCurrency,
-                      frequency: frequency,
-                      dayOfMonth: 1,
-                      goalName: goalCtrl.text.trim().isEmpty
-                          ? 'Savings'
-                          : goalCtrl.text.trim(),
-                    );
-                    Navigator.of(ctx).pop();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Auto-savings scheduled!')),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => _ScheduleDepositSheet(store: store),
     );
   }
 
@@ -952,102 +918,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
-  void _showSearchSheet(BuildContext context, AppStore store) {
-    String query = '';
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final filtered = store.allTransactionsSorted.where((t) {
-            if (query.trim().isEmpty) return true;
-            final q = query.toLowerCase();
-            return t.title.toLowerCase().contains(q) ||
-                t.subtitle.toLowerCase().contains(q) ||
-                t.currency.toLowerCase().contains(q);
-          }).toList();
-
-          return DraggableScrollableSheet(
-            expand: false,
-            initialChildSize: 0.75,
-            maxChildSize: 0.92,
-            builder: (_, scrollCtrl) => Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Column(
-                children: [
-                  FinEaseInput(
-                    label: 'Search transactions',
-                    hint: 'Merchant, contact, currency...',
-                    prefix: const Icon(Icons.search, size: 20),
-                    onChanged: (v) => setModalState(() => query = v),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: filtered.isEmpty
-                        ? const Center(
-                            child: Text('No matching transactions',
-                                style: AppText.footnote),
-                          )
-                        : ListView.separated(
-                            controller: scrollCtrl,
-                            itemCount: filtered.length,
-                            separatorBuilder: (_, _) => const Divider(),
-                            itemBuilder: (_, i) => TransactionTile(
-                              tx: filtered[i],
-                              onTap: () => showTransactionDetailSheet(
-                                context,
-                                filtered[i],
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  void _showAllTransactionsSheet(
-    BuildContext context,
-    List<AppTransaction> txs,
-  ) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.78,
-        maxChildSize: 0.94,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 18, 16, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('All transactions', style: AppText.title2),
-              ),
-            ),
-            Expanded(
-              child: ListView.separated(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: txs.length,
-                separatorBuilder: (_, _) => const Divider(),
-                itemBuilder: (_, i) => TransactionTile(
-                  tx: txs[i],
-                  onTap: () => showTransactionDetailSheet(context, txs[i]),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _QuickAction extends StatelessWidget {
@@ -1107,14 +977,15 @@ class TransactionTile extends StatelessWidget {
         return Icons.currency_exchange_rounded;
       case TxType.cardPayment:
         return Icons.credit_card_rounded;
+      case TxType.refund:
+        return Icons.replay_rounded;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final cur = Currency.byCode(tx.currency);
-    final sign = tx.isIncome ? '+' : '-';
-    final amt = NumberFormat('#,##0.00').format(tx.amount.abs());
+    final formatted = Money.format(tx.amountCentimes, cur, signed: true);
 
     return InkWell(
       onTap: onTap,
@@ -1155,7 +1026,7 @@ class TransactionTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(
-              '$sign${cur.symbol}$amt',
+              formatted,
               style: AppText.subheadingSemibold.copyWith(
                 fontFamily: 'Satoshi',
                 color: tx.isIncome ? AppColors.primary : AppColors.heading,
@@ -1169,64 +1040,93 @@ class TransactionTile extends StatelessWidget {
 }
 
 void showTransactionDetailSheet(BuildContext context, AppTransaction tx) {
-  final cur = Currency.byCode(tx.currency);
-  final sign = tx.isIncome ? '+' : '-';
-  final amt = NumberFormat('#,##0.00').format(tx.amount.abs());
+  showTransactionReceiptSheet(context, tx);
+}
 
-  showModalBottomSheet(
-    context: context,
-    builder: (ctx) => SafeArea(
+class _ScheduleDepositSheet extends StatefulWidget {
+  final AppStore store;
+  const _ScheduleDepositSheet({required this.store});
+
+  @override
+  State<_ScheduleDepositSheet> createState() => _ScheduleDepositSheetState();
+}
+
+class _ScheduleDepositSheetState extends State<_ScheduleDepositSheet> {
+  final _amountCtrl = TextEditingController(text: '100');
+  final _goalCtrl = TextEditingController(text: 'Emergency Fund');
+  String _frequency = 'Monthly';
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _goalCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          16,
+          16,
+          MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Center(
-              child: Text(
-                '$sign${cur.symbol}$amt',
-                style: AppText.display.copyWith(
-                  color: tx.isIncome ? AppColors.primary : AppColors.heading,
-                ),
+            const Text('Schedule auto-savings', style: AppText.title2),
+            const SizedBox(height: 6),
+            const Text(
+              'Automatically move funds to your savings goal on your schedule.',
+              style: AppText.footnote,
+            ),
+            const SizedBox(height: 16),
+            FinEaseInput(
+              label: 'Goal name',
+              controller: _goalCtrl,
+            ),
+            const SizedBox(height: 12),
+            FinEaseInput(
+              label: 'Amount (${widget.store.selectedCurrency})',
+              controller: _amountCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+            ),
+            const SizedBox(height: 12),
+            FinEaseSegmentedPicker(
+              options: const ['Weekly', 'Bi-weekly', 'Monthly'],
+              selectedIndex:
+                  ['Weekly', 'Bi-weekly', 'Monthly'].indexOf(_frequency),
+              onChanged: (i) => setState(
+                () => _frequency = ['Weekly', 'Bi-weekly', 'Monthly'][i],
               ),
             ),
-            const SizedBox(height: 4),
-            Center(child: Text(tx.title, style: AppText.heading)),
             const SizedBox(height: 18),
-            _DetailRow('Status', tx.status.toUpperCase()),
-            _DetailRow('Type', tx.subtitle),
-            _DetailRow('Category', tx.category.name),
-            _DetailRow('Date', DateFormat('MMM d, yyyy • HH:mm').format(tx.date)),
-            if (tx.note != null && tx.note!.isNotEmpty)
-              _DetailRow('Note', tx.note!),
-            _DetailRow('Reference', tx.id.substring(0, tx.id.length.clamp(0, 12))),
-            const SizedBox(height: 14),
             PrimaryButton(
-              label: 'Done',
-              onPressed: () => Navigator.of(ctx).pop(),
+              label: 'Save schedule',
+              onPressed: () {
+                final centimes = Money.parseToCentimes(_amountCtrl.text) ?? 0;
+                if (centimes <= 0) return;
+                widget.store.addScheduledDeposit(
+                  amountCentimes: centimes,
+                  currency: widget.store.selectedCurrency,
+                  frequency: _frequency,
+                  dayOfMonth: 1,
+                  goalName: _goalCtrl.text.trim().isEmpty
+                      ? 'Savings'
+                      : _goalCtrl.text.trim(),
+                );
+                Navigator.of(context).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Auto-savings scheduled!')),
+                );
+              },
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
-
-class _DetailRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DetailRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: AppText.footnote),
-          Text(value, style: AppText.footnoteSemibold),
-        ],
       ),
     );
   }
